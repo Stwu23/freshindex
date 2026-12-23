@@ -8,19 +8,21 @@ keep changing, and to keep every confirmed update through a crash.
 
 ## Search quality
 
-All 1,215,854 English products of Amazon's ESCI dataset, titles only, 8,956 test queries.
+All 1,215,854 English products of Amazon's ESCI dataset, titles only, and the 8,956 English test
+queries of its reduced version.
 
 | Engine | nDCG@10 | FreshIndex minus this (95% CI) | Recall@100 | p50 | p99 |
 |---|---|---|---|---|---|
-| **FreshIndex** | **0.2640** | | 0.4787 | 1.7 ms | 8.2 ms |
-| Lucene, same words | 0.2627 | +0.0014 (0.0009 to 0.0018) | 0.4786 | 0.24 ms | 1.3 ms |
+| **FreshIndex** | **0.2640** | | 0.4787 | 1.7 ms | 8.5 ms |
+| Lucene, same words | 0.2627 | +0.0014 (0.0009 to 0.0018) | 0.4786 | 0.24 ms | 1.4 ms |
 | Lucene, EnglishAnalyzer | 0.2617 | +0.0023 (0.0008 to 0.0039) | 0.4795 | 0.21 ms | 1.2 ms |
-| Lucene, StandardAnalyzer | 0.2402 | +0.0238 (0.0215 to 0.0262) | 0.4414 | 0.21 ms | 1.2 ms |
+| Lucene, StandardAnalyzer | 0.2402 | +0.0238 (0.0215 to 0.0262) | 0.4414 | 0.21 ms | 1.3 ms |
 
 - **The target was to be within 0.02 of Lucene.** Both use BM25 with the same parameters, so equal
   quality is the expected result, not an improvement. With short titles every score agrees with
-  Lucene's (`SearcherTest`). On real data the small gap to "same words" is unexplained; the likely
-  cause is that Lucene rounds long title lengths.
+  Lucene's (`SearcherTest`). A one-off check, not in this repository, traced the small gap to "same
+  words" to products with equal scores: FreshIndex orders them by id, Lucene by position. With the
+  same rule the gap disappeared. It may also explain part of the gap to EnglishAnalyzer.
 - **StandardAnalyzer keeps plurals apart.** That accounts for most of its gap.
 - **FreshIndex is about seven times slower than Lucene here.** It scores every matching product, while
   Lucene skips those that cannot reach the top 10. The times are for one thread, the top 10
@@ -28,7 +30,7 @@ All 1,215,854 English products of Amazon's ESCI dataset, titles only, 8,956 test
 - **The absolute numbers are low** because most products have no judgment and count as irrelevant.
   Use them only to compare engines.
 - The rule for plurals was chosen on 2,000 training queries: 0.2482 without a rule, 0.2713 with
-  Harman's, 0.2731 with the one used. `dev-none` and `dev-harman` used a switch that was later removed.
+  Harman's, 0.2731 with the one used. The last two are too close to call. `dev-none` and `dev-harman` used a switch that was later removed.
 
 Raw files are in [`results/quality`](results/quality).
 
@@ -41,27 +43,29 @@ what had been confirmed before the search began.
 | Search reads | Searches | With any error |
 |---|---|---|
 | One snapshot (default) | 1,000,000 | **0** |
-| Whatever is current (control) | 100,000 | 5,924 |
+| Whatever is current (control) | 100,000 | 6,136 |
 
-During the million there were 61,728 updates, 196 segment files written and 615 merges. The control
-loses products that are replaced while the search runs. Both ran inside one process, without HTTP.
+During the million there were 116,894 updates, 373 flushes and 1,070 merges. The control
+loses products that are replaced while the search runs. Both ran with 4 reader
+threads inside one process, without HTTP, and without deletes.
 See [`results/consistency`](results/consistency).
 
 ## Crashes
 
 Real servers are killed at random moments under load, then restarted on the same data.
 Afterwards every product must be at least as new as what clients were told, with
-matching content, and a search must list exactly the live products. Each row is one run of 100 kills: 80 under load and 20 during startup.
+matching content, and a search must list exactly the live products. Each row is one run of
+100 kills: 80 under load and 20 during startup.
 Four servers run side by side, each with 16 clients and 300 products.
 
 | When a write is confirmed | Confirmed writes | Lost | Kills with loss |
 |---|---|---|---|
-| After the log is synced to disk (default) | 26,306 | **0** | 0 |
-| Before the log is written, which happens every 200 ms | 47,926 | 18,496 | 53 |
-| No log | 53,582 | 53,582 | 74 |
+| After the log is synced to disk (default) | 42,401 | **0** | 0 |
+| Before the log is written, which happens every 200 ms | 59,774 | 32,561 | 68 |
+| No log | 46,652 | 46,652 | 75 |
 
 The last two rows are controls. They show that the test can detect loss. Segment files are written every
-8 KB of log here instead of every 16 MB, so that kills also hit file changes: 69 of the
+8 KB of log here instead of every 16 MB, so that kills also hit file changes: 68 of the
 restarts in the first row found segment files.
 Raw files with commands and commits are in [`results/crash`](results/crash).
 Windows 11, JDK 25, one laptop.
@@ -81,8 +85,9 @@ sectors, loses new file names and brings deleted files back, mixed with process 
 histories with 6 starts each, and nothing confirmed or readable was lost. The same test does report losses when the simulated disk
 ignores sync. No real power cut has been tested, and nothing has been run on Linux yet.
 
-An independent check of the first version found two ways to lose confirmed data that all
-tests had missed: [incident 001](docs/incidents/001-recovery-lost-confirmed-data.md).
+Independent checks found ways to lose confirmed data that all tests had missed:
+[incident 001](docs/incidents/001-recovery-lost-confirmed-data.md) and
+[incident 002](docs/incidents/002-damaged-manifest-deleted-good-files.md).
 
 ## How it works
 
@@ -100,7 +105,8 @@ GET / search -> take the current snapshot -> read its segments
   the number of the commit that replaced it. A search at commit 7 ignores entries stamped 7 or lower. So
   readers never wait for the writer, and each sees one version of every product.
 - **File changes.** The manifest lists the valid files. It is itself a log: a crash leaves the old
-  list or the new one. Files not on the list are leftovers and are deleted at the next start.
+  list or the new one. Files not on the list are leftovers and are deleted at the next start, but
+  only if the oldest log on the list exists. Otherwise the list is outdated and the server refuses to start.
 - **Old files.** A replaced file is deleted once the last search using it has finished.
 - **Order.** A change is synced, then made visible, then confirmed. So no client can
   read a value that a crash could still take away.
@@ -153,7 +159,9 @@ included here. It has no prices or stock, so those are made up.
 ## Limits
 
 - A segment is built in memory before it is written, so a large merge needs memory for its whole output,
-  and a segment cannot exceed 2 GB. Deletes are remembered forever.
+  and a segment cannot exceed 2 GB. Merges above 1 GB or a sixth of the memory are skipped, so with
+  little memory there are more files and slower searches. If writing a file fails, the server
+  stops accepting writes. Deletes are remembered forever, and the manifest is never shortened.
 - Word statistics still count replaced versions until a merge drops them, as in Lucene.
 - Damage to the last synced frame alone looks like an unfinished write and is cut off. So does
   damage that destroys every later frame header within 16 MB of the end. A log that lost whole
@@ -162,6 +170,7 @@ included here. It has no prices or stock, so those are made up.
   half written, makes the server refuse to start. Nothing is deleted.
 - After a failed sync on Linux, a restart may read data from the system's cache that never reached
   the disk, and syncing again may not reveal it. Check the disk before restarting.
-- Windows cannot sync a directory, so there a new log file's name may not survive a power cut.
+- Windows cannot sync a directory, so there a new log file's name may not survive a power cut. A missing
+  log is noticed only if it is the oldest one in use.
   On Linux only the data directory and its parent are synced, so create deeper paths beforehand.
 - One machine, no replication. The server listens on localhost only and has no login.

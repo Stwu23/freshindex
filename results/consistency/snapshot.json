@@ -6,12 +6,12 @@
   "products_listed_twice" : 0,
   "products_with_mixed_fields" : 0,
   "products_older_than_confirmed" : 0,
-  "updates_meanwhile" : 61728,
-  "segment_files_written" : 196,
-  "merges" : 615,
+  "updates_meanwhile" : 116894,
+  "flushes" : 373,
+  "merges" : 1070,
   "products" : 100,
-  "reader_threads" : 6,
-  "seconds" : 37,
-  "commit" : "0f3e444",
+  "reader_threads" : 4,
+  "seconds" : 55,
+  "commit" : "0f7a28e",
   "java" : "Eclipse Adoptium 25.0.5.1+2-LTS"
 }

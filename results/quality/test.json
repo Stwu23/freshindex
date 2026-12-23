@@ -2,39 +2,39 @@
   "split" : "test",
   "queries" : 8956,
   "products" : 1215854,
-  "load_seconds" : 37.1,
-  "restart_seconds" : 1.2,
+  "load_seconds" : 33.3,
+  "restart_seconds" : 1.1,
   "after_restart" : {
     "files" : 4,
     "memorySegments" : 11,
     "products" : 1215854,
-    "logBytes" : 7730471,
+    "logBytes" : 7737932,
     "flushes" : 0,
     "merges" : 0
   },
   "freshindex" : {
     "ndcg10" : 0.264,
     "recall100_exact" : 0.4787,
-    "one_thread_ms_p50" : 1.685,
-    "one_thread_ms_p99" : 8.1731
+    "one_thread_ms_p50" : 1.7386,
+    "one_thread_ms_p99" : 8.5041
   },
   "lucene_same_words" : {
     "ndcg10" : 0.2627,
     "recall100_exact" : 0.4786,
-    "one_thread_ms_p50" : 0.2404,
-    "one_thread_ms_p99" : 1.3031
+    "one_thread_ms_p50" : 0.2447,
+    "one_thread_ms_p99" : 1.3529
   },
   "lucene_standard" : {
     "ndcg10" : 0.2402,
     "recall100_exact" : 0.4414,
-    "one_thread_ms_p50" : 0.2105,
-    "one_thread_ms_p99" : 1.1746
+    "one_thread_ms_p50" : 0.2089,
+    "one_thread_ms_p99" : 1.3018
   },
   "lucene_english" : {
     "ndcg10" : 0.2617,
     "recall100_exact" : 0.4795,
-    "one_thread_ms_p50" : 0.2078,
-    "one_thread_ms_p99" : 1.1611
+    "one_thread_ms_p50" : 0.2086,
+    "one_thread_ms_p99" : 1.2072
   },
   "freshindex_ndcg10_difference" : {
     "minus_lucene_same_words" : {
@@ -50,7 +50,7 @@
       "ci95" : [ 8.0E-4, 0.0039 ]
     }
   },
-  "commit" : "0f3e444",
+  "commit" : "0f7a28e",
   "java" : "Eclipse Adoptium 25.0.5.1+2-LTS",
   "lucene" : "10.6.1"
 }
