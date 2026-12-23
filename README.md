@@ -8,26 +8,38 @@ There is no text search yet. On-disk index segments and BM25 come next.
 
 ## Results so far
 
-A real server is killed at random moments while 16 clients write to it, then
-restarted on the same data. Every product is compared with what clients were told.
-Each row is 100 kills: about 80 under load, the rest during or just after startup.
+Real servers are killed at random moments under load, then restarted on the same data.
+Afterwards every product must be at least as new as what clients were told, with
+matching content. Each row is one run of 100 kills: 80 under load and 20 during startup.
+Four servers run side by side, each with 16 clients and 300 products.
 
 | When a write is confirmed | Confirmed writes | Lost | Kills with loss |
 |---|---|---|---|
-| After the log is synced to disk (default) | 161,378 | **0** | 0 |
-| Before the log is written, which happens every 200 ms | 205,047 | 67,819 | 76 |
-| No log | 216,821 | 216,821 | 78 |
+| After the log is synced to disk (default) | 90,098 | **0** | 0 |
+| Before the log is written, which happens every 200 ms | 168,672 | 39,000 | 59 |
+| No log | 166,129 | 166,129 | 78 |
 
 The last two rows are controls. They show that the test can detect loss.
 Raw files with commands and commits are in [`results/crash`](results/crash).
-Windows 11, JDK 25, one laptop. Do not read the write counts as throughput: the
-runs shared the machine with each other and with other work.
+Windows 11, JDK 25, one laptop.
 
-**Killing a process does not test power loss**, because the operating system still
-writes its cache to disk. `PowerLossTest` covers that with a simulated disk that
-drops, zeroes or scrambles unsynced sectors: 1,000 random histories with 4 restarts
-each, no confirmed write lost. The same test does report losses when the simulated
-disk ignores sync. No real power cut has been tested.
+What this does not show:
+
+- **Rare loss.** No loss in 80 kills under load still allows a true rate of up to about
+  3.7% per kill (95% bound).
+- **Every write one by one.** A confirmed write that a newer version replaced is covered only
+  through that newer version.
+- **Half-written logs.** No kill left one. Unit tests and the simulation below cover that case.
+- **Speed.** The runs shared the machine with each other and with other work.
+- **Power loss.** The operating system still writes its cache after a process dies.
+
+`PowerLossTest` simulates power loss with a disk that drops, zeroes or scrambles unsynced
+sectors, mixed with process crashes: 1,000 random histories with 6 starts each, and nothing
+confirmed or readable was lost. The same test does report losses when the simulated disk
+ignores sync. No real power cut has been tested, and nothing has been run on Linux yet.
+
+An independent check of the first version found two ways to lose confirmed data that all
+tests had missed: [incident 001](docs/incidents/001-recovery-lost-confirmed-data.md).
 
 ## How it works
 
@@ -43,11 +55,12 @@ GET          -> memory
   so repeated and late updates are harmless. Deletes are kept as versions; otherwise a
   late update would bring a product back.
 - **Whole updates.** Each version is one immutable object. Title, price and stock change together.
-- **Recovery.** A crash can only damage the last frame of the log. Bad bytes at the end are
-  an unfinished write and are cut off. Bad bytes with a valid frame after them mean
-  the disk damaged confirmed data, so the server refuses to start instead of deleting it.
-- **Failed sync.** The log accepts no more writes until it is reopened, because retrying a
-  failed sync can report success for data that was never saved.
+- **Recovery.** A crash can only damage the last frame of the log. One bad frame at the end is
+  an unfinished write and is cut off. If another frame header follows the bad bytes, the disk
+  damaged confirmed data, so the server refuses to start instead of deleting it. What remains is
+  synced before anyone can read it.
+- **Failed sync.** The log accepts no more writes, because retrying a failed sync can report
+  success for data that was never saved.
 
 ## Interface
 
@@ -74,5 +87,9 @@ java -cp target/freshindex.jar freshindex.KillTest sync 100 4 results/crash/sync
 ## Limits
 
 - All products are held in memory and the log is never compacted. Segments will fix both.
-- If the very last synced frame is damaged later, it looks like an unfinished write and is cut off.
+- Damage to the last synced frame alone looks like an unfinished write and is cut off. So does
+  damage that destroys every later frame header within 16 MB of the end.
+- After a failed sync on Linux, a restart may read data from the system's cache that never reached
+  the disk, and syncing again may not reveal it. Check the disk before restarting.
+- Windows cannot sync a directory, so there a new log file's name may not survive a power cut.
 - One machine, no replication. The server listens on localhost only and has no login.
