@@ -140,14 +140,21 @@ public final class Server {
                 throw new IllegalArgumentException("usage: [--data DIR] [--port N] [--durability sync|periodic|none]");
             options.put(args[i], args[i + 1]);
         }
+        int port = Integer.parseInt(options.get("--port"));
+        var durability = ProductStore.Durability.valueOf(options.get("--durability").toUpperCase());
         Path data = Files.createDirectories(Path.of(options.get("--data")));
         // Two processes appending to one log would destroy it. The system frees the lock when a process dies.
         FileChannel lock = FileChannel.open(data.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         if (lock.tryLock() == null) throw new IOException(data + " is in use by another process");
 
-        var durability = ProductStore.Durability.valueOf(options.get("--durability").toUpperCase());
         var store = new ProductStore(LogFile.open(data.resolve("wal.log")), durability);
-        var server = new Server(store, Integer.parseInt(options.get("--port")));
+        Server server;
+        try {
+            server = new Server(store, port);
+        } catch (Exception e) {
+            store.close(); // its writer thread would keep the process alive, holding the lock
+            throw e;
+        }
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             server.stop();
             try {

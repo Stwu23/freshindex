@@ -121,7 +121,9 @@ public final class KillTest {
                 Thread.sleep(random.nextInt(600));
                 process.destroyForcibly().waitFor();
                 counts.kills++;
-                counts.killsBeforeReady += isReady(process) ? 0 : 1;
+                String line = process.inputReader().readLine();
+                if (line == null) counts.killsBeforeReady++;
+                else if (!line.endsWith("discardedBytes=0")) counts.roundsWithDiscardedTail++;
                 continue; // the next start still has to pass the check
             }
             Process process = launch(data);
@@ -238,11 +240,6 @@ public final class KillTest {
                 "-Xmx256m", "-cp", System.getProperty("java.class.path"), "freshindex.Server",
                 "--data", data.toString(), "--port", "0", "--durability", durability)
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
-    }
-
-    private static boolean isReady(Process process) throws IOException {
-        String line = process.inputReader().readLine();
-        return line != null && line.startsWith("READY");
     }
 
     private int waitUntilReady(Process process) throws IOException {

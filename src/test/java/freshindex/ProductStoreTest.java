@@ -1,15 +1,18 @@
 package freshindex;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -39,6 +42,40 @@ class ProductStoreTest {
         try (var store = open()) {
             assertEquals(new ProductStore.Result(false, 3), store.submit(Change.put("a", 2, "late", 1, 1)).get());
             assertTrue(store.get("a").deleted());
+        }
+    }
+
+    @Test void aChangeIsNeitherVisibleNorConfirmedUntilItIsSynced() throws Exception {
+        var syncStarted = new CountDownLatch(1);
+        var allowSync = new CountDownLatch(1);
+        var disk = new SimulatedDisk(new byte[0], Integer.MAX_VALUE, true, new Random(0)) {
+            volatile boolean slow;
+
+            @Override public void force() throws IOException {
+                if (slow) {
+                    syncStarted.countDown();
+                    try {
+                        allowSync.await();
+                    } catch (InterruptedException e) {
+                        throw new IOException(e);
+                    }
+                }
+                super.force();
+            }
+        };
+        try (var store = new ProductStore(disk, ProductStore.Durability.SYNC)) {
+            store.submit(Change.put("a", 1, "old", 1, 1)).get();
+            disk.slow = true;
+            var reply = store.submit(Change.put("a", 2, "new", 2, 2));
+            assertTrue(syncStarted.await(5, TimeUnit.SECONDS));
+            try {
+                assertEquals("old", store.get("a").title());
+                assertFalse(reply.isDone());
+            } finally {
+                allowSync.countDown();
+            }
+            reply.get(5, TimeUnit.SECONDS);
+            assertEquals("new", store.get("a").title());
         }
     }
 

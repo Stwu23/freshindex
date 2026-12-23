@@ -74,6 +74,14 @@ class WriteAheadLogTest {
         }
     }
 
+    @Test void refusesToStartWhenDamageReachesTheEnd() throws IOException {
+        byte[] damaged = threeFrames.clone();
+        damaged[thirdFrame - 1] ^= 1;
+        damaged[damaged.length - 1] ^= 1;
+        Files.write(path, damaged);
+        assertThrows(IOException.class, this::reopen);
+    }
+
     @Test void refusesToCutMoreThanOneFrame() throws IOException {
         Files.write(path, new byte[WriteAheadLog.HEADER + WriteAheadLog.MAX_PAYLOAD + 1]);
         assertThrows(IOException.class, this::reopen);

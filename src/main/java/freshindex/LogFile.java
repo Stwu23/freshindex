@@ -4,7 +4,6 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
@@ -23,10 +22,12 @@ interface LogFile extends Closeable {
     void force() throws IOException;
 
     static LogFile open(Path path) throws IOException {
-        boolean created = !Files.exists(path);
         FileChannel channel = FileChannel.open(path,
                 StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
-        if (created) forceDirectory(path.toAbsolutePath().getParent());
+        // Always, not only on creation: an earlier process may have died before doing it.
+        Path directory = path.toAbsolutePath().normalize().getParent();
+        forceDirectory(directory);
+        if (directory.getParent() != null) forceDirectory(directory.getParent());
         return new LogFile() {
             @Override public long size() throws IOException {
                 return channel.size();

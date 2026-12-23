@@ -10,12 +10,12 @@ import java.util.zip.CRC32C;
  *
  * <pre>magic (4) | file offset of this frame (8) | payload length (4) | CRC-32C (4) | payload</pre>
  *
- * That order is what makes recovery decidable. A crash can only damage the last frame, so:
- * <ul>
- * <li>bad bytes with no valid frame after them are an unfinished write, never acknowledged: cut them off;
- * <li>bad bytes with a valid frame after them were once synced, so the disk damaged them: refuse to start.
- * </ul>
- * One case cannot be told apart: later damage to the very last synced frame looks like an unfinished write.
+ * A crash can only damage the last frame, so an unfinished write is one bad frame at the end. It was
+ * never acknowledged and is cut off. If another frame header follows the bad bytes, whether or not
+ * that frame is intact, the bad bytes were once synced and the disk damaged them: refuse to start.
+ *
+ * <p>Two cases cannot be detected: later damage to the last synced frame alone, and damage that
+ * also destroys every header after it.
  */
 final class WriteAheadLog implements Closeable {
     static final int MAGIC = 0x46495831; // "FIX1"
@@ -43,15 +43,17 @@ final class WriteAheadLog implements Closeable {
         }
         long discarded = size - end;
         if (discarded > 0) {
-            long later = findFrameAfter(end, size);
+            long later = findHeaderAfter(end, size);
             if (later >= 0)
-                throw new IOException("log is corrupt at byte " + end + ": a valid frame follows at " + later);
+                throw new IOException("log is corrupt at byte " + end + ": another frame follows at " + later);
             if (discarded > HEADER + MAX_PAYLOAD)
                 throw new IOException("log is corrupt at byte " + end + ": " + discarded
                         + " unreadable bytes is more than one unfinished write");
             file.truncate(end);
-            file.force();
         }
+        // A process can die between write and sync. Its last frame is then readable from the system's
+        // cache but not yet on disk, so sync before anyone can see it.
+        file.force();
         recovery = new Recovery(frames, end, discarded);
     }
 
@@ -67,7 +69,7 @@ final class WriteAheadLog implements Closeable {
         ByteBuffer frame = ByteBuffer.allocate(HEADER + payload.length);
         frame.putInt(MAGIC).putLong(end).putInt(payload.length).putInt(checksum(end, payload)).put(payload).flip();
         // After a failed sync the kernel may drop the dirty pages and report success next time,
-        // so retrying is unsafe. Only a reopen, which reads the file back, can continue.
+        // so retrying is unsafe.
         failed = true;
         file.append(frame);
         file.force();
@@ -90,13 +92,13 @@ final class WriteAheadLog implements Closeable {
         return checksum(position, payload) == expected ? payload : null;
     }
 
-    private long findFrameAfter(long bad, long size) throws IOException {
+    private long findHeaderAfter(long bad, long size) throws IOException {
         ByteBuffer window = ByteBuffer.allocate(1 << 20);
-        for (long start = bad + 1; start + HEADER <= size; start += window.capacity() - 3) {
+        for (long start = bad + 1; start + HEADER <= size; start += window.capacity() - 11) {
             window.clear().limit((int) Math.min(window.capacity(), size - start));
             file.read(window, start);
-            for (int i = 0; i + 4 <= window.limit(); i++)
-                if (window.getInt(i) == MAGIC && readFrame(start + i, size) != null) return start + i;
+            for (int i = 0; i + 12 <= window.limit(); i++)
+                if (window.getInt(i) == MAGIC && window.getLong(i + 4) == start + i) return start + i;
         }
         return -1;
     }

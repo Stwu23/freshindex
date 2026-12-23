@@ -31,17 +31,36 @@ class PowerLossTest {
         int lost = 0, damaged = 0, acknowledged = 0;
         for (int seed = 0; seed < TRIALS; seed++) {
             var random = new Random(seed);
-            byte[] disk = {};
-            long[] highestAcknowledged = new long[PRODUCTS];
+            // The highest version of each product that anyone was promised or could read.
+            long[] seen = new long[PRODUCTS];
             long version = 0;
-            // Several power losses on the same data, some of them during recovery.
-            for (int restart = 0; restart < 4; restart++) {
-                var file = new SimulatedDisk(disk, random.nextInt(30), syncWorks, random);
+            var disk = new SimulatedDisk(new byte[0], random.nextInt(30), syncWorks, random);
+            for (int restart = 0; restart < 6; restart++) {
+                ProductStore store = null;
                 try {
-                    var store = new ProductStore(file, ProductStore.Durability.SYNC);
+                    store = new ProductStore(disk, ProductStore.Durability.SYNC);
+                } catch (IOException e) {
+                    if (!e.getMessage().startsWith("power")) {
+                        // Refusing to start is right only if the disk broke its promise: a loss we noticed.
+                        if (syncWorks) throw e;
+                        lost++;
+                        break;
+                    }
+                }
+                if (store != null) {
+                    if (store.recovery().discardedBytes() > 0) damaged++;
+                    for (int p = 0; p < PRODUCTS; p++) {
+                        Change found = store.get(String.valueOf(p));
+                        long foundVersion = found == null ? 0 : found.version();
+                        if (foundVersion < seen[p]) lost++;
+                        if (found != null) assertEquals(change(p, foundVersion), found);
+                        seen[p] = foundVersion;
+                    }
                     var sent = new ArrayList<Change>();
                     var replies = new ArrayList<CompletableFuture<ProductStore.Result>>();
-                    while (store.failure() == null && sent.size() < 2000) {
+                    // Sometimes stop at once, before a new write could sync what recovery left behind.
+                    int limit = random.nextInt(3) == 0 ? 0 : 2000;
+                    while (store.failure() == null && sent.size() < limit) {
                         Change change = change(random.nextInt(PRODUCTS), ++version);
                         sent.add(change);
                         replies.add(store.submit(change));
@@ -52,30 +71,12 @@ class PowerLossTest {
                         if (replies.get(i).isCompletedExceptionally()) continue;
                         acknowledged++;
                         int product = Integer.parseInt(sent.get(i).id());
-                        highestAcknowledged[product] = Math.max(highestAcknowledged[product], replies.get(i).join().version());
+                        seen[product] = Math.max(seen[product], replies.get(i).join().version());
                     }
-                } catch (IOException powerLostDuringRecovery) {
-                    // Nothing new was acknowledged.
                 }
-                disk = file.contentAfterPowerLoss();
-                ProductStore check;
-                try {
-                    check = new ProductStore(new SimulatedDisk(disk, Integer.MAX_VALUE, true, random), ProductStore.Durability.SYNC);
-                } catch (IOException e) {
-                    // Refusing to start is right only if the disk broke its promise. Then it is a loss we noticed.
-                    if (syncWorks) throw e;
-                    lost++;
-                    break;
-                }
-                if (check.recovery().discardedBytes() > 0) damaged++;
-                for (int p = 0; p < PRODUCTS; p++) {
-                    Change found = check.get(String.valueOf(p));
-                    long foundVersion = found == null ? 0 : found.version();
-                    if (foundVersion < highestAcknowledged[p]) lost++;
-                    if (found != null) assertEquals(change(p, foundVersion), found);
-                    highestAcknowledged[p] = foundVersion;
-                }
-                check.close();
+                int operations = restart == 4 ? Integer.MAX_VALUE : random.nextInt(30);
+                if (random.nextBoolean()) disk.restartProcess(operations);
+                else disk = new SimulatedDisk(disk.contentAfterPowerLoss(), operations, syncWorks, random);
             }
         }
         return new Outcome(lost, damaged, acknowledged);

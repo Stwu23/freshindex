@@ -10,7 +10,7 @@ import java.util.Random;
  * still writes its cache to disk afterwards. Here, bytes that were not synced may be lost, zeroed
  * or scrambled, in any combination of 512-byte sectors.
  */
-final class SimulatedDisk implements LogFile {
+class SimulatedDisk implements LogFile {
     private static final int SECTOR = 512;
     private final Random random;
     private final boolean syncWorks;
@@ -56,6 +56,11 @@ final class SimulatedDisk implements LogFile {
     }
 
     @Override public void close() {}
+
+    /** The process died but the system did not: unsynced bytes stay readable, and stay unsynced. */
+    synchronized void restartProcess(int operationsUntilNextStop) {
+        operationsLeft = operationsUntilNextStop;
+    }
 
     /** What is on the disk when the power comes back. */
     synchronized byte[] contentAfterPowerLoss() {
