@@ -1,0 +1,23 @@
+{
+  "durability" : "sync",
+  "kills" : 100,
+  "kills_before_ready" : 20,
+  "writes_acknowledged" : 161378,
+  "acknowledged_writes_lost" : 0,
+  "versions_read_by_clients" : 17781,
+  "versions_read_then_lost" : 0,
+  "products_with_wrong_content" : 0,
+  "kills_with_loss" : 0,
+  "kills_with_discarded_tail" : 0,
+  "requests_with_unknown_outcome" : 1280,
+  "setup" : {
+    "seconds" : 34,
+    "products_per_shard" : 300,
+    "shards" : 4,
+    "clients_per_shard" : 16
+  },
+  "command" : "java -cp target/freshindex.jar freshindex.KillTest sync 100 4 results/crash/sync.json",
+  "commit" : "060eb4f",
+  "java" : "Eclipse Adoptium 25.0.5.1+2-LTS",
+  "os" : "Windows 11 amd64"
+}

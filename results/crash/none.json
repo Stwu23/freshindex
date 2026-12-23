@@ -1,0 +1,23 @@
+{
+  "durability" : "none",
+  "kills" : 100,
+  "kills_before_ready" : 17,
+  "writes_acknowledged" : 216821,
+  "acknowledged_writes_lost" : 216821,
+  "versions_read_by_clients" : 21856,
+  "versions_read_then_lost" : 21856,
+  "products_with_wrong_content" : 0,
+  "kills_with_loss" : 78,
+  "kills_with_discarded_tail" : 0,
+  "requests_with_unknown_outcome" : 1280,
+  "setup" : {
+    "shards" : 4,
+    "clients_per_shard" : 16,
+    "seconds" : 33,
+    "products_per_shard" : 300
+  },
+  "command" : "java -cp target/freshindex.jar freshindex.KillTest none 100 4 results/crash/none.json",
+  "commit" : "060eb4f",
+  "java" : "Eclipse Adoptium 25.0.5.1+2-LTS",
+  "os" : "Windows 11 amd64"
+}
