@@ -1,0 +1,17 @@
+{
+  "isolation" : "snapshot",
+  "searches" : 1000000,
+  "searches_with_any_error" : 0,
+  "products_missing" : 0,
+  "products_listed_twice" : 0,
+  "products_with_mixed_fields" : 0,
+  "products_older_than_confirmed" : 0,
+  "updates_meanwhile" : 61728,
+  "segment_files_written" : 196,
+  "merges" : 615,
+  "products" : 100,
+  "reader_threads" : 6,
+  "seconds" : 37,
+  "commit" : "0f3e444",
+  "java" : "Eclipse Adoptium 25.0.5.1+2-LTS"
+}

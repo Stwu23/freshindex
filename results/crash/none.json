@@ -2,22 +2,24 @@
   "durability" : "none",
   "kills" : 100,
   "kills_before_ready" : 20,
-  "writes_acknowledged" : 166129,
-  "acknowledged_writes_lost" : 166129,
-  "versions_read_by_clients" : 16619,
-  "versions_read_then_lost" : 16619,
+  "writes_acknowledged" : 53582,
+  "acknowledged_writes_lost" : 53582,
+  "versions_read_by_clients" : 4537,
+  "versions_read_then_lost" : 4537,
   "products_with_wrong_content" : 0,
-  "kills_with_loss" : 78,
+  "wrong_search_results" : 0,
+  "restarts_with_segment_files" : 0,
+  "kills_with_loss" : 74,
   "kills_with_discarded_tail" : 0,
   "requests_with_unknown_outcome" : 1280,
   "setup" : {
+    "seconds" : 70,
     "products_per_shard" : 300,
     "shards" : 4,
-    "clients_per_shard" : 16,
-    "seconds" : 68
+    "clients_per_shard" : 16
   },
   "command" : "java -cp target/freshindex.jar freshindex.KillTest none 100 4 results/crash/none.json",
-  "commit" : "f0c603b",
+  "commit" : "0f3e444",
   "java" : "Eclipse Adoptium 25.0.5.1+2-LTS",
   "os" : "Windows 11 amd64"
 }
