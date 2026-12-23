@@ -250,9 +250,16 @@ public final class KillTest {
         return Integer.parseInt(line.replaceAll(".*port=(\\d+).*", "$1"));
     }
 
+    /** The current commit, marked if the code differs from it. Changed result files do not count. */
     private static String git() throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("git", "describe", "--always", "--dirty", "--abbrev=7").start();
+        String commit = firstLine("git", "rev-parse", "--short=7", "HEAD");
+        if (commit == null) return "unknown";
+        return firstLine("git", "status", "--porcelain", "--", "src", "pom.xml") == null ? commit : commit + "-dirty";
+    }
+
+    private static String firstLine(String... command) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder(command).start();
         String line = p.inputReader().readLine();
-        return p.waitFor() == 0 ? line : "unknown";
+        return p.waitFor() == 0 ? line : null;
     }
 }
