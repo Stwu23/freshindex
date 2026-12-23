@@ -14,8 +14,8 @@ import java.util.zip.CRC32C;
  * never acknowledged and is cut off. If another frame header follows the bad bytes, whether or not
  * that frame is intact, the bad bytes were once synced and the disk damaged them: refuse to start.
  *
- * <p>Two cases cannot be detected: later damage to the last synced frame alone, and damage that
- * also destroys every header after it.
+ * <p>Not detectable: later damage to the last synced frame alone, damage that also destroys every
+ * header after it, and a file that lost whole frames from its end.
  */
 final class WriteAheadLog implements Closeable {
     static final int MAGIC = 0x46495831; // "FIX1"

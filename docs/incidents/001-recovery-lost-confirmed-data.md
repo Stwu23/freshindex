@@ -1,6 +1,7 @@
 # 001: Recovery could lose confirmed data
 
 Found on 2026-12-23 by an independent check, before release. All 16 tests and 100 kills had passed.
+Both problems were reproduced with simulated failures. Neither was seen on a real disk.
 
 ## Problem 1: data was served before it was on disk
 
@@ -19,7 +20,8 @@ Found on 2026-12-23 by an independent check, before release. All 16 tests and 10
   there was none, so everything after the first bad byte was treated as one unfinished write.
 - **Fix.** An unfinished write has one frame header. A second header, even of a damaged frame, now
   stops the start and leaves the file untouched.
-- **Still undetectable.** Damage to the last frame alone, or damage that destroys all later headers.
+- **Still undetectable.** Damage to the last frame alone, damage that destroys all later headers,
+  or a file that lost whole frames from its end.
 
 ## Untested promise
 

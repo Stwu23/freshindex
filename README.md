@@ -29,7 +29,7 @@ What this does not show:
   3.7% per kill (95% bound).
 - **Every write one by one.** A confirmed write that a newer version replaced is covered only
   through that newer version.
-- **Half-written logs.** No kill left one. Unit tests and the simulation below cover that case.
+- **Half-written logs.** No restart that finished reported one. Unit tests and the simulation below cover that case.
 - **Speed.** The runs shared the machine with each other and with other work.
 - **Power loss.** The operating system still writes its cache after a process dies.
 
@@ -88,8 +88,12 @@ java -cp target/freshindex.jar freshindex.KillTest sync 100 4 results/crash/sync
 
 - All products are held in memory and the log is never compacted. Segments will fix both.
 - Damage to the last synced frame alone looks like an unfinished write and is cut off. So does
-  damage that destroys every later frame header within 16 MB of the end.
+  damage that destroys every later frame header within 16 MB of the end. A log that lost whole
+  frames from its end shows no damage at all.
+- A title that contains the frame marker and its own exact file offset, in a frame that was only
+  half written, makes the server refuse to start. Nothing is deleted.
 - After a failed sync on Linux, a restart may read data from the system's cache that never reached
   the disk, and syncing again may not reveal it. Check the disk before restarting.
 - Windows cannot sync a directory, so there a new log file's name may not survive a power cut.
+  On Linux only the data directory and its parent are synced, so create deeper paths beforehand.
 - One machine, no replication. The server listens on localhost only and has no login.
