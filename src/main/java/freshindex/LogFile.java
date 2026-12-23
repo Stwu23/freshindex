@@ -61,7 +61,7 @@ interface LogFile extends Closeable {
     }
 
     /** On Linux a new file's name is only durable after its directory is synced. Windows cannot do this. */
-    private static void forceDirectory(Path directory) throws IOException {
+    static void forceDirectory(Path directory) throws IOException {
         if (System.getProperty("os.name").startsWith("Windows")) return;
         try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
             channel.force(true);

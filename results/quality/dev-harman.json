@@ -1,0 +1,56 @@
+{
+  "split" : "dev",
+  "queries" : 2000,
+  "products" : 1215854,
+  "load_seconds" : 36.9,
+  "restart_seconds" : 1.2,
+  "after_restart" : {
+    "files" : 4,
+    "memorySegments" : 11,
+    "products" : 1215854,
+    "logBytes" : 7736845,
+    "flushes" : 0,
+    "merges" : 0
+  },
+  "freshindex" : {
+    "ndcg10" : 0.2713,
+    "recall100_exact" : 0.4827,
+    "one_thread_ms_p50" : 2.2998,
+    "one_thread_ms_p99" : 12.4934
+  },
+  "lucene_same_words" : {
+    "ndcg10" : 0.2695,
+    "recall100_exact" : 0.4825,
+    "one_thread_ms_p50" : 0.3123,
+    "one_thread_ms_p99" : 2.2461
+  },
+  "lucene_standard" : {
+    "ndcg10" : 0.246,
+    "recall100_exact" : 0.4393,
+    "one_thread_ms_p50" : 0.268,
+    "one_thread_ms_p99" : 1.9179
+  },
+  "lucene_english" : {
+    "ndcg10" : 0.2683,
+    "recall100_exact" : 0.4852,
+    "one_thread_ms_p50" : 0.2532,
+    "one_thread_ms_p99" : 1.451
+  },
+  "freshindex_ndcg10_difference" : {
+    "minus_lucene_same_words" : {
+      "mean" : 0.0018,
+      "ci95" : [ 9.0E-4, 0.0026 ]
+    },
+    "minus_lucene_standard" : {
+      "mean" : 0.0253,
+      "ci95" : [ 0.0206, 0.0301 ]
+    },
+    "minus_lucene_english" : {
+      "mean" : 0.003,
+      "ci95" : [ -6.0E-4, 0.0064 ]
+    }
+  },
+  "commit" : "979dcd2-dirty",
+  "java" : "Eclipse Adoptium 25.0.5.1+2-LTS",
+  "lucene" : "10.6.1"
+}

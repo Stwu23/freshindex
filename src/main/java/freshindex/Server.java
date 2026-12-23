@@ -9,13 +9,12 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
-import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 
@@ -26,6 +25,7 @@ public final class Server {
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
     private static final int MAX_BODY = 256 << 10;
+    private static final int MAX_QUERY = 1000, MAX_LIMIT = 1000;
     private static final String PREFIX = "/docs/";
 
     /** Boxed types, so a missing field is rejected instead of silently becoming 0. */
@@ -50,8 +50,9 @@ public final class Server {
         return http.getAddress().getPort();
     }
 
-    void stop() {
+    void stop() throws IOException {
         http.stop(1);
+        store.close();
     }
 
     private void handle(HttpExchange exchange) throws IOException {
@@ -83,7 +84,10 @@ public final class Server {
         String method = exchange.getRequestMethod();
         if (path.equals("/health")) {
             boolean ok = store.failure() == null;
-            return new Response(ok ? 200 : 503, Map.of("ok", ok, "products", store.size()));
+            return new Response(ok ? 200 : 503, Map.of("ok", ok, "index", store.stats()));
+        }
+        if (path.equals("/search")) {
+            return method.equals("GET") ? search(parameters(exchange.getRequestURI().getRawQuery())) : error(405, "use GET");
         }
         if (!path.startsWith(PREFIX) || path.indexOf('/', PREFIX.length()) >= 0) return error(404, "no such path");
         // URLDecoder is for forms and would turn "+" into a space.
@@ -98,7 +102,7 @@ public final class Server {
                     throw new IllegalArgumentException("version, title, priceCents and stock are required");
                 yield write(Change.put(id, put.version, put.title, put.priceCents, put.stock));
             }
-            case "DELETE" -> write(Change.delete(id, versionParameter(exchange.getRequestURI().getRawQuery())));
+            case "DELETE" -> write(Change.delete(id, versionParameter(parameters(exchange.getRequestURI().getRawQuery()))));
             default -> error(405, "use GET, PUT or DELETE");
         };
     }
@@ -106,27 +110,66 @@ public final class Server {
     private Response read(String id) {
         Change c = store.get(id);
         if (c == null) return error(404, "not found");
+        return new Response(c.deleted() ? 404 : 200, json(c));
+    }
+
+    private static Map<String, Object> json(Change c) {
         var body = new LinkedHashMap<String, Object>();
         body.put("id", c.id());
         body.put("version", c.version());
         if (c.deleted()) {
             body.put("deleted", true);
-            return new Response(404, body);
+            return body;
         }
         body.put("title", c.title());
         body.put("priceCents", c.priceCents());
         body.put("stock", c.stock());
-        return new Response(200, body);
+        return body;
+    }
+
+    private Response search(Map<String, String> parameters) {
+        for (String name : parameters.keySet())
+            if (!Set.of("q", "limit", "maxPriceCents", "inStock").contains(name))
+                throw new IllegalArgumentException("unknown parameter " + name);
+        String text = parameters.get("q");
+        if (text == null) throw new IllegalArgumentException("the q parameter is required");
+        if (text.length() > MAX_QUERY) throw new IllegalArgumentException("q is longer than " + MAX_QUERY);
+        int limit = Integer.parseInt(parameters.getOrDefault("limit", "10"));
+        if (limit < 1 || limit > MAX_LIMIT) throw new IllegalArgumentException("limit must be 1 to " + MAX_LIMIT);
+        String price = parameters.get("maxPriceCents");
+        String inStock = parameters.getOrDefault("inStock", "false");
+        if (!inStock.equals("true") && !inStock.equals("false")) throw new IllegalArgumentException("inStock must be true or false");
+        var hits = store.search(new Searcher.Query(text, limit, price == null ? null : Long.valueOf(price), inStock.equals("true")));
+        var body = new ArrayList<Map<String, Object>>();
+        for (var hit : hits) {
+            var product = json(hit.product());
+            product.put("score", hit.score());
+            body.add(product);
+        }
+        return new Response(200, Map.of("hits", body));
     }
 
     private Response write(Change change) throws ExecutionException, InterruptedException {
         return new Response(200, store.submit(change).get());
     }
 
-    private static long versionParameter(String query) {
-        if (query == null || !query.startsWith("version="))
-            throw new IllegalArgumentException("the version parameter is required");
-        return Long.parseLong(query.substring("version=".length()));
+    private static long versionParameter(Map<String, String> parameters) {
+        if (!parameters.keySet().equals(Set.of("version")))
+            throw new IllegalArgumentException("exactly the version parameter is required");
+        return Long.parseLong(parameters.get("version"));
+    }
+
+    private static Map<String, String> parameters(String query) {
+        var result = new LinkedHashMap<String, String>();
+        if (query == null || query.isEmpty()) return result;
+        for (String part : query.split("&")) {
+            int equals = part.indexOf('=');
+            if (equals < 0) throw new IllegalArgumentException("bad parameter " + part);
+            String name = URLDecoder.decode(part.substring(0, equals), StandardCharsets.UTF_8);
+            if (result.put(name, URLDecoder.decode(part.substring(equals + 1), StandardCharsets.UTF_8)) != null)
+                throw new IllegalArgumentException("parameter " + name + " is given twice");
+        }
+        return result;
     }
 
     private static Response error(int status, String message) {
@@ -134,37 +177,36 @@ public final class Server {
     }
 
     public static void main(String[] args) throws Exception {
-        var options = new LinkedHashMap<>(Map.of("--data", "data", "--port", "8080", "--durability", "sync"));
-        for (int i = 0; i < args.length; i += 2) {
-            if (!options.containsKey(args[i]) || i + 1 == args.length)
-                throw new IllegalArgumentException("usage: [--data DIR] [--port N] [--durability sync|periodic|none]");
-            options.put(args[i], args[i + 1]);
-        }
-        int port = Integer.parseInt(options.get("--port"));
-        var durability = ProductStore.Durability.valueOf(options.get("--durability").toUpperCase());
-        Path data = Files.createDirectories(Path.of(options.get("--data")));
-        // Two processes appending to one log would destroy it. The system frees the lock when a process dies.
-        FileChannel lock = FileChannel.open(data.resolve("lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-        if (lock.tryLock() == null) throw new IOException(data + " is in use by another process");
-
-        var store = new ProductStore(LogFile.open(data.resolve("wal.log")), durability);
-        Server server;
-        try {
-            server = new Server(store, port);
-        } catch (Exception e) {
-            store.close(); // its writer thread would keep the process alive, holding the lock
-            throw e;
-        }
+        Server server = start(args);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            server.stop();
             try {
-                store.close();
+                server.stop();
             } catch (IOException e) {
                 System.err.println("close failed: " + e);
             }
         }));
-        var recovery = store.recovery();
-        System.out.println("READY port=" + server.port() + " products=" + store.size() + " frames=" + recovery.frames()
-                + " logBytes=" + recovery.validBytes() + " discardedBytes=" + recovery.discardedBytes());
+        var r = server.store.recovery();
+        System.out.println("READY port=" + server.port() + " products=" + server.store.stats().products() + " files=" + r.files()
+                + " frames=" + r.frames() + " logBytes=" + r.logBytes() + " discardedBytes=" + r.discardedBytes());
+    }
+
+    static Server start(String... args) throws IOException {
+        var options = new LinkedHashMap<>(Map.of("--data", "data", "--port", "8080", "--durability", "sync",
+                "--flush-bytes", String.valueOf(ProductStore.DEFAULT_FLUSH_BYTES)));
+        for (int i = 0; i < args.length; i += 2) {
+            if (!options.containsKey(args[i]) || i + 1 == args.length) throw new IllegalArgumentException(
+                    "usage: [--data DIR] [--port N] [--durability sync|periodic|none] [--flush-bytes N]");
+            options.put(args[i], args[i + 1]);
+        }
+        int port = Integer.parseInt(options.get("--port"));
+        long flushBytes = Long.parseLong(options.get("--flush-bytes"));
+        var durability = ProductStore.Durability.valueOf(options.get("--durability").toUpperCase());
+        var store = new ProductStore(Storage.open(Path.of(options.get("--data"))), durability, flushBytes);
+        try {
+            return new Server(store, port);
+        } catch (Throwable e) {
+            store.close(); // its writer thread would keep the process alive, holding the lock
+            throw e;
+        }
     }
 }

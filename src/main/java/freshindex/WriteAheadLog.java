@@ -33,7 +33,8 @@ final class WriteAheadLog implements Closeable {
     private long end;
     private boolean failed;
 
-    WriteAheadLog(LogFile file, FrameReader reader) throws IOException {
+    /** {@code last} is false for a log that was finished before a newer one was started. */
+    WriteAheadLog(LogFile file, boolean last, FrameReader reader) throws IOException {
         this.file = file;
         long size = file.size();
         long frames = 0;
@@ -43,6 +44,7 @@ final class WriteAheadLog implements Closeable {
         }
         long discarded = size - end;
         if (discarded > 0) {
+            if (!last) throw new IOException("log is corrupt at byte " + end + ": it was finished, but its end is unreadable");
             long later = findHeaderAfter(end, size);
             if (later >= 0)
                 throw new IOException("log is corrupt at byte " + end + ": another frame follows at " + later);
@@ -55,6 +57,10 @@ final class WriteAheadLog implements Closeable {
         // cache but not yet on disk, so sync before anyone can see it.
         file.force();
         recovery = new Recovery(frames, end, discarded);
+    }
+
+    long size() {
+        return end;
     }
 
     Recovery recovery() {

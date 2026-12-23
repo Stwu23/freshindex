@@ -13,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -34,12 +35,14 @@ public final class KillTest {
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private static final int PRODUCTS = 300;
     private static final int CLIENTS = 16;
+    /** Small, so that kills also land while segment files are written, merged and deleted. */
+    private static final int FLUSH_BYTES = 8 << 10;
 
     private record Acknowledged(int product, long version) {}
 
     private static final class Counts {
         long kills, killsBeforeReady, writesAcknowledged, readsObserved, acknowledgedWritesLost, readsLost,
-                wrongContent, roundsWithLoss, roundsWithDiscardedTail, unknownOutcomes;
+                wrongContent, wrongSearchResults, roundsWithLoss, startsWithFiles, roundsWithDiscardedTail, unknownOutcomes;
 
         void add(Counts o) {
             kills += o.kills;
@@ -49,6 +52,8 @@ public final class KillTest {
             acknowledgedWritesLost += o.acknowledgedWritesLost;
             readsLost += o.readsLost;
             wrongContent += o.wrongContent;
+            wrongSearchResults += o.wrongSearchResults;
+            startsWithFiles += o.startsWithFiles;
             roundsWithLoss += o.roundsWithLoss;
             roundsWithDiscardedTail += o.roundsWithDiscardedTail;
             unknownOutcomes += o.unknownOutcomes;
@@ -63,6 +68,8 @@ public final class KillTest {
             m.put("versions_read_by_clients", readsObserved);
             m.put("versions_read_then_lost", readsLost);
             m.put("products_with_wrong_content", wrongContent);
+            m.put("wrong_search_results", wrongSearchResults);
+            m.put("restarts_with_segment_files", startsWithFiles);
             m.put("kills_with_loss", roundsWithLoss);
             m.put("kills_with_discarded_tail", roundsWithDiscardedTail);
             m.put("requests_with_unknown_outcome", unknownOutcomes);
@@ -153,7 +160,9 @@ public final class KillTest {
         } finally {
             process.destroyForcibly().waitFor();
         }
-        for (String name : List.of("wal.log", "lock")) Files.deleteIfExists(data.resolve(name));
+        try (var files = Files.list(data)) {
+            for (Path file : files.toList()) Files.delete(file);
+        }
         Files.delete(data);
         return counts;
     }
@@ -192,8 +201,13 @@ public final class KillTest {
     }
 
     private void check(HttpClient client, int port, List<Acknowledged> writes, List<Acknowledged> reads) throws Exception {
+        // Every live title contains the word "product", so this must list exactly the live products.
+        var searched = new HashMap<String, Long>();
+        for (JsonNode hit : send(client, port, "GET", "/search?limit=1000&q=product", "").required("hits"))
+            if (searched.put(hit.required("id").asText(), hit.required("version").asLong()) != null) counts.wrongSearchResults++;
         long[] found = new long[PRODUCTS];
         boolean loss = false;
+        int live = 0;
         for (int p = 0; p < PRODUCTS; p++) {
             JsonNode body = send(client, port, "GET", "/docs/" + p, "");
             found[p] = body.path("version").asLong(0);
@@ -203,12 +217,17 @@ public final class KillTest {
                         : e.title().equals(body.path("title").asText()) && e.priceCents() == body.path("priceCents").asLong(-1)
                                 && e.stock() == body.path("stock").asInt(-1);
                 if (!same) counts.wrongContent++;
+                if (!e.deleted()) {
+                    live++;
+                    if (!Long.valueOf(found[p]).equals(searched.get(String.valueOf(p)))) counts.wrongSearchResults++;
+                }
             }
             if (found[p] < confirmed[p]) {
                 counts.acknowledgedWritesLost++; // survived an earlier restart, then disappeared
                 loss = true;
             }
         }
+        if (searched.size() > live) counts.wrongSearchResults += searched.size() - live;
         for (var w : writes) if (found[w.product] < w.version) {
             counts.acknowledgedWritesLost++;
             loss = true;
@@ -238,7 +257,8 @@ public final class KillTest {
     private Process launch(Path data) throws IOException {
         return new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xmx256m", "-cp", System.getProperty("java.class.path"), "freshindex.Server",
-                "--data", data.toString(), "--port", "0", "--durability", durability)
+                "--data", data.toString(), "--port", "0", "--durability", durability,
+                "--flush-bytes", String.valueOf(FLUSH_BYTES))
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
     }
 
@@ -247,11 +267,12 @@ public final class KillTest {
         String line = reader.readLine();
         if (line == null || !line.startsWith("READY")) throw new IOException("server did not start: " + line);
         if (!line.endsWith("discardedBytes=0")) counts.roundsWithDiscardedTail++;
+        if (!line.contains(" files=0 ")) counts.startsWithFiles++;
         return Integer.parseInt(line.replaceAll(".*port=(\\d+).*", "$1"));
     }
 
     /** The current commit, marked if the code differs from it. Changed result files do not count. */
-    private static String git() throws IOException, InterruptedException {
+    static String git() throws IOException, InterruptedException {
         String commit = firstLine("git", "rev-parse", "--short=7", "HEAD");
         if (commit == null) return "unknown";
         return firstLine("git", "status", "--porcelain", "--", "src", "pom.xml") == null ? commit : commit + "-dirty";

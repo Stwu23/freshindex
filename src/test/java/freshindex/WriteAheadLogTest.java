@@ -24,7 +24,7 @@ class WriteAheadLogTest {
 
     @BeforeEach void writeThreeFrames() throws IOException {
         path = directory.resolve("wal.log");
-        try (var log = new WriteAheadLog(LogFile.open(path), p -> {})) {
+        try (var log = new WriteAheadLog(LogFile.open(path), true, p -> {})) {
             log.append("one".getBytes());
             log.append("two two".getBytes());
             log.append("three".getBytes());
@@ -37,7 +37,7 @@ class WriteAheadLogTest {
     private List<String> reopen() throws IOException {
         var payloads = new ArrayList<String>();
         try (LogFile file = LogFile.open(path)) {
-            new WriteAheadLog(file, p -> payloads.add(new String(p)));
+            new WriteAheadLog(file, true, p -> payloads.add(new String(p)));
         }
         return payloads;
     }
@@ -54,9 +54,17 @@ class WriteAheadLogTest {
         }
     }
 
+    @Test void refusesADamagedEndInAFinishedLog() throws IOException {
+        Files.write(path, Arrays.copyOf(threeFrames, threeFrames.length - 1));
+        try (LogFile file = LogFile.open(path)) {
+            assertThrows(IOException.class, () -> new WriteAheadLog(file, false, p -> {}));
+        }
+        assertEquals(threeFrames.length - 1, Files.size(path));
+    }
+
     @Test void canAppendAfterCuttingOffATail() throws IOException {
         Files.write(path, Arrays.copyOf(threeFrames, threeFrames.length - 1));
-        try (var log = new WriteAheadLog(LogFile.open(path), p -> {})) {
+        try (var log = new WriteAheadLog(LogFile.open(path), true, p -> {})) {
             log.append("new".getBytes());
         }
         assertEquals(List.of("one", "two two", "new"), reopen());
@@ -89,7 +97,7 @@ class WriteAheadLogTest {
 
     @Test void findsAFrameBeyondTheFirstSearchWindow() throws IOException {
         Files.delete(path);
-        try (var log = new WriteAheadLog(LogFile.open(path), p -> {})) {
+        try (var log = new WriteAheadLog(LogFile.open(path), true, p -> {})) {
             log.append(new byte[(1 << 20) - 2]);
             log.append("after".getBytes());
         }
@@ -100,8 +108,8 @@ class WriteAheadLogTest {
     }
 
     @Test void neverWritesAgainAfterAFailure() throws IOException {
-        var disk = new SimulatedDisk(new byte[0], 1, true, new java.util.Random(0));
-        var log = new WriteAheadLog(disk, p -> {});
+        var disk = new SimulatedStorage(4, true, new java.util.Random(0));
+        var log = new WriteAheadLog(disk.openLog("log"), true, p -> {});
         assertThrows(IOException.class, () -> log.append("a".getBytes()));
         assertTrue(assertThrows(IOException.class, () -> log.append("b".getBytes())).getMessage().contains("reopened"));
     }
