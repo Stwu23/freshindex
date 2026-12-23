@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -124,7 +125,7 @@ class ProductStoreTest {
             check(store, expected);
             assertTrue(store.recovery().files() > 0);
             // Only listed files may be left, and only the logs that are not in segments yet.
-            try (var files = java.nio.file.Files.list(directory)) {
+            try (var files = Files.list(directory)) {
                 long count = files.count();
                 assertTrue(count <= store.recovery().files() + 5, "files left: " + count);
             }
@@ -148,26 +149,105 @@ class ProductStoreTest {
         try (var store = open()) {
             store.submit(Change.put("a", 1, "x", 1, 1)).get();
         }
-        java.nio.file.Files.delete(directory.resolve("manifest"));
+        Files.delete(directory.resolve("manifest"));
         assertThrows(IOException.class, this::open);
+    }
+
+    private static void awaitFlush(ProductStore store) throws InterruptedException {
+        for (int i = 0; store.flushes() == 0; i++) {
+            assertTrue(i < 5000, "no flush within 5 seconds");
+            Thread.sleep(1);
+        }
+    }
+
+    /** The end looks like an unfinished write. Going back to the older list would delete newer files. */
+    @Test void refusesAnOlderManifestWithoutDeletingAnything() throws Exception {
+        flushBytes = 1;
+        try (var store = open()) {
+            store.submit(Change.put("a", 1, "x", 1, 1)).get();
+            awaitFlush(store);
+        }
+        Path manifest = directory.resolve("manifest");
+        byte[] content = Files.readAllBytes(manifest);
+        byte[] damaged = content.clone();
+        damaged[damaged.length - 1] ^= 1;
+        Files.write(manifest, damaged);
+        assertThrows(IOException.class, this::open);
+        Files.write(manifest, content);
+        try (var store = open()) {
+            assertEquals("x", store.get("a").title());
+        }
+    }
+
+    @Test void refusesToStartWithoutItsLog() throws Exception {
+        try (var store = open()) {
+            store.submit(Change.put("a", 1, "x", 1, 1)).get();
+        }
+        Files.delete(directory.resolve("wal-000000000001"));
+        assertThrows(IOException.class, this::open);
+    }
+
+    @Test void refusesADamagedEndInALogThatWasFinished() throws Exception {
+        try (var store = open()) {
+            store.submit(Change.put("a", 1, "x", 1, 1)).get();
+        }
+        Path log = directory.resolve("wal-000000000001");
+        byte[] content = Files.readAllBytes(log);
+        Files.write(log, java.util.Arrays.copyOf(content, content.length - 1));
+        Files.createFile(directory.resolve("wal-000000000002"));
+        assertTrue(assertThrows(IOException.class, this::open).getMessage().contains("finished"));
+    }
+
+    /** Nothing else happens after the write, so the finished file must wake the writer by itself. */
+    @Test void installsAFlushOnAnIdleStore() throws Exception {
+        for (int i = 0; i < 300; i++)
+            try (var store = new ProductStore(new SimulatedStorage(Integer.MAX_VALUE, true, new Random(i)),
+                    ProductStore.Durability.SYNC, 1)) {
+                store.submit(Change.put("a", 1, "x", 1, 1)).get();
+                awaitFlush(store);
+            }
+    }
+
+    @Test void deletesReplacedFilesOnceNoSearchUsesThem() throws Exception {
+        flushBytes = 2000;
+        try (var store = open()) {
+            Snapshot old = null;
+            for (int v = 1; v <= 3000; v++) {
+                store.submit(Change.put("p" + v % 50, v, "common", v, 1)).get();
+                if (old == null && store.merges() > 2) old = store.snapshot();
+            }
+            assertTrue(old != null && store.merges() > 5);
+            assertEquals(50, Searcher.search(old, new Searcher.Query("common", 100, null, false)).size());
+            for (Segment s : old.files) assertTrue(Files.exists(directory.resolve(s.name)), "still in use");
+            old.close();
+            assertFalse(old.tryRetain());
+            for (int i = 0; ; i++) { // background work may still be finishing
+                try (Snapshot now = store.snapshot(); var files = Files.list(directory)) {
+                    var onDisk = files.map(f -> f.getFileName().toString()).filter(f -> f.startsWith("seg")).sorted().toList();
+                    if (onDisk.equals(now.files.stream().map(s -> s.name).sorted().toList())) break;
+                    assertTrue(i < 5000, "leftover files: " + onDisk);
+                }
+                Thread.sleep(1);
+            }
+        }
     }
 
     @Test void refusesADamagedSegmentFile() throws Exception {
         flushBytes = 1;
         try (var store = open()) {
             store.submit(Change.put("a", 1, "x", 1, 1)).get();
-            while (store.stats().flushes() == 0) Thread.sleep(1);
+            awaitFlush(store);
         }
         Path file;
-        try (var files = java.nio.file.Files.list(directory)) {
+        try (var files = Files.list(directory)) {
             file = files.filter(f -> f.getFileName().toString().startsWith("seg")).findFirst().orElseThrow();
         }
-        byte[] content = java.nio.file.Files.readAllBytes(file);
+        byte[] content = Files.readAllBytes(file);
         content[3] ^= 1;
-        java.nio.file.Files.write(file, content);
+        Files.write(file, content);
         assertTrue(assertThrows(IOException.class, this::open).getMessage().contains("corrupt"));
         content[3] ^= 1;
-        java.nio.file.Files.write(file, content);
+        Files.write(file, content);
         try (var store = open()) { // the failed start must have released the directory
             assertEquals("x", store.get("a").title());
         }

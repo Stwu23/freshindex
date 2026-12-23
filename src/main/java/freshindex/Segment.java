@@ -273,6 +273,10 @@ final class Segment {
         if (superseded.compareAndSet(doc, 0, sequence)) dead.incrementAndGet();
     }
 
+    long bytes() {
+        return data.byteSize();
+    }
+
     int dead() {
         return dead.get();
     }

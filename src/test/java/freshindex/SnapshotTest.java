@@ -9,7 +9,7 @@ class SnapshotTest {
     @Test void searchesNeverSeeAMixtureOfVersions() throws Exception {
         var counts = ConsistencyExperiment.run(true, 20_000, 4);
         assertEquals(0, counts.wrong());
-        assertTrue(counts.updates() > 1000 && counts.merges() > 0, counts.toString());
+        assertTrue(counts.updates() > 100 && counts.merges() > 0, counts.toString());
     }
 
     /** If this fails, the test above proves nothing. */

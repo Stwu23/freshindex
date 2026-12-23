@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -61,6 +62,8 @@ public final class ProductStore implements Closeable {
     /** Larger segments in memory are left alone, so that no single write has to wait long. */
     private static final int MAX_MEMORY_MERGE = 4096;
     private static final int MERGE_WIDTH = 4;
+    /** A merge builds its output in memory. Too many files only slow searches down; running out of memory stops writes. */
+    private static final long MAX_MERGE_BYTES = Math.min(1 << 30, Runtime.getRuntime().maxMemory() / 6);
     private static final Request STOP = new Request(null, null), WAKE = new Request(null, null);
 
     private final Storage storage;
@@ -133,11 +136,22 @@ public final class ProductStore implements Closeable {
         List<String> names = storage.list().stream().filter(n -> !n.equals(Manifest.NAME)).toList();
         Manifest.State state = manifest.state();
         if (state == null) {
-            // The first thing ever written is the manifest, so other files cannot exist without it.
-            if (!names.isEmpty()) throw new IOException("the manifest is missing or empty, but there is data");
+            // A new directory: first an empty log, then the manifest that names it. Anything else is
+            // an index whose manifest was lost.
             state = new Manifest.State(1, List.of());
+            String first = file("wal", 1);
+            boolean isNew = names.isEmpty() || names.equals(List.of(first));
+            if (isNew) try (LogFile file = storage.openLog(first)) {
+                isNew = file.size() == 0;
+            }
+            if (!isNew) throw new IOException("the manifest is missing or empty, but there is data");
+            names = List.of(first);
             manifest.replace(state);
         }
+        // The first log in the manifest always exists. If not, a file was lost, or the end of the manifest
+        // was damaged and this is an older list. Stop before newer files are deleted as leftovers.
+        if (!names.contains(file("wal", state.firstLog())))
+            throw new IOException("log " + state.firstLog() + ", which the manifest names, is missing");
         for (String name : names) lastFileNumber = Math.max(lastFileNumber, number(name));
         var logs = new TreeMap<Long, String>();
         for (String name : names) {
@@ -156,10 +170,6 @@ public final class ProductStore implements Closeable {
         Segment.supersedeOldVersions(files, 1);
         current = new Snapshot(1, List.of(), List.of(), files);
 
-        if (logs.isEmpty()) {
-            logNumber = Math.max(state.firstLog(), lastFileNumber + 1);
-            logs.put(logNumber, file("wal", logNumber));
-        }
         long frames = 0, bytes = 0, discarded = 0;
         for (var entry : logs.entrySet()) {
             if (log != null) {
@@ -385,15 +395,13 @@ public final class ProductStore implements Closeable {
     private void manageFiles() throws IOException, InterruptedException {
         if (flush != null && (flush.output.isDone() || logBytes >= 4 * flushBytes)) {
             // In the second case writes arrive faster than they can be saved, so make them wait here.
-            Task done = flush;
-            flush = null;
-            install(done, logNumber);
+            install(flush, logNumber);
+            flush = null; // only now: if this fails, close() releases what the task holds
             flushes++;
         }
         if (merge != null && merge.output.isDone()) {
-            Task done = merge;
+            install(merge, manifest.state().firstLog());
             merge = null;
-            install(done, manifest.state().firstLog());
             merges++;
         }
         if (flush == null && logBytes >= flushBytes) startFlush();
@@ -423,14 +431,17 @@ public final class ProductStore implements Closeable {
     private Task start(List<Segment> inputs) {
         Snapshot source = snapshot();
         String name = file("seg", ++lastFileNumber);
-        return new Task(source, inputs, background.submit(() -> {
-            try {
-                storage.write(name, Segment.build(Segment.liveChanges(inputs, source.sequence)));
-                return openSegment(name);
-            } finally {
+        var output = new FutureTask<>(() -> {
+            storage.write(name, Segment.build(Segment.liveChanges(inputs, source.sequence)));
+            return openSegment(name);
+        }) {
+            /** Runs once isDone() is true. Any earlier, the writer could look, see nothing, and sleep. */
+            @Override protected void done() {
                 queue.offer(WAKE); // if the queue is full, the writer is awake anyway
             }
-        }));
+        };
+        background.execute(output);
+        return new Task(source, inputs, output);
     }
 
     private void install(Task task, long firstLog) throws IOException, InterruptedException {
@@ -476,9 +487,10 @@ public final class ProductStore implements Closeable {
         var bySize = new ArrayList<>(files);
         bySize.sort(Comparator.comparingInt(s -> s.docs));
         for (int i = 0; i + MERGE_WIDTH <= bySize.size(); i++)
-            if (bySize.get(i + MERGE_WIDTH - 1).docs <= 8L * Math.max(1000, bySize.get(i).docs))
+            if (bySize.get(i + MERGE_WIDTH - 1).docs <= 8L * Math.max(1000, bySize.get(i).docs)
+                    && bySize.subList(i, i + MERGE_WIDTH).stream().mapToLong(Segment::bytes).sum() <= MAX_MERGE_BYTES)
                 return List.copyOf(bySize.subList(i, i + MERGE_WIDTH));
-        for (Segment s : files) if (s.dead() > s.docs / 2) return List.of(s);
+        for (Segment s : files) if (s.dead() > s.docs / 2 && s.bytes() <= MAX_MERGE_BYTES) return List.of(s);
         return List.of();
     }
 

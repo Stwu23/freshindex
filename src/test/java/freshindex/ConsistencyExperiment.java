@@ -55,12 +55,14 @@ final class ConsistencyExperiment {
                 }));
             }
             var left = new AtomicLong(searches);
+            var done = new AtomicLong();
             var threads = new ArrayList<Thread>();
             for (int r = 0; r < readers; r++) threads.add(Thread.ofPlatform().start(() -> {
                 try {
                     var query = new Searcher.Query("product", 1000, null, false);
                     long[] before = new long[PRODUCTS];
-                    while (left.getAndDecrement() > 0) {
+                    while (left.getAndDecrement() > 0 || store.merges() == 0) { // a slow machine needs longer
+                        done.incrementAndGet();
                         for (int p = 0; p < PRODUCTS; p++) before[p] = confirmed.get(p);
                         java.util.List<Searcher.Hit> hits;
                         try (Snapshot s = store.snapshot()) {
@@ -98,7 +100,7 @@ final class ConsistencyExperiment {
             running.set(false);
             for (Thread t : writers) t.join();
             if (failure.get() != null) throw new AssertionError(failure.get());
-            counts = new Counts(searches, updates.get(), store.flushes(), store.merges(), missing.get(), duplicate.get(),
+            counts = new Counts(done.get(), updates.get(), store.flushes(), store.merges(), missing.get(), duplicate.get(),
                     mixed.get(), stale.get(), wrong.get());
         }
         try (var files = Files.list(directory)) {
@@ -125,7 +127,7 @@ final class ConsistencyExperiment {
         report.put("products_with_mixed_fields", c.mixed);
         report.put("products_older_than_confirmed", c.stale);
         report.put("updates_meanwhile", c.updates);
-        report.put("segment_files_written", c.flushes);
+        report.put("flushes", c.flushes);
         report.put("merges", c.merges);
         report.put("products", PRODUCTS);
         report.put("reader_threads", Integer.parseInt(args[2]));
