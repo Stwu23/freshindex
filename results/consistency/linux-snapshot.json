@@ -1,0 +1,17 @@
+{
+  "isolation" : "snapshot",
+  "searches" : 1000000,
+  "searches_with_any_error" : 0,
+  "products_missing" : 0,
+  "products_listed_twice" : 0,
+  "products_with_mixed_fields" : 0,
+  "products_older_than_confirmed" : 0,
+  "updates_meanwhile" : 179312,
+  "flushes" : 567,
+  "merges" : 2709,
+  "products" : 100,
+  "reader_threads" : 4,
+  "seconds" : 26,
+  "commit" : "3ec4016",
+  "java" : "Ubuntu 25.0.5.1+2-1-24.04.1-Ubuntu"
+}

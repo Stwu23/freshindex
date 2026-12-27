@@ -1,0 +1,25 @@
+{
+  "durability" : "none",
+  "kills" : 100,
+  "kills_before_ready" : 20,
+  "writes_acknowledged" : 7928,
+  "acknowledged_writes_lost" : 7928,
+  "versions_read_by_clients" : 283,
+  "versions_read_then_lost" : 283,
+  "products_with_wrong_content" : 0,
+  "wrong_search_results" : 0,
+  "restarts_with_segment_files" : 0,
+  "kills_with_loss" : 62,
+  "kills_with_discarded_tail" : 0,
+  "requests_with_unknown_outcome" : 1280,
+  "setup" : {
+    "products_per_shard" : 300,
+    "shards" : 4,
+    "clients_per_shard" : 16,
+    "seconds" : 69
+  },
+  "command" : "java -cp target/freshindex.jar freshindex.KillTest none 100 4 results/crash/linux-none.json",
+  "commit" : "3ec4016",
+  "java" : "Ubuntu 25.0.5.1+2-1-24.04.1-Ubuntu",
+  "os" : "Linux amd64"
+}

@@ -33,7 +33,9 @@ queries of its reduced version.
   Harman's, 0.2731 with the one used. The last two are too close to call. `dev-none`
   and `dev-harman` used a switch that was later removed.
 
-Raw files are in [`results/quality`](results/quality).
+Raw files are in [`results/quality`](results/quality). The table is from a Windows laptop. On a 4-core
+Linux cloud machine every quality number was the same; p50 and p99 were 3.4 and 13.1 ms, against 0.32 and 2.0 ms
+for EnglishAnalyzer.
 
 ## Searches during updates
 
@@ -48,7 +50,8 @@ what had been confirmed before the search began.
 
 During the million there were 116,894 updates, 373 flushes and 1,070 merges. The control
 loses products that are replaced while the search runs. Both ran with 4 reader
-threads inside one process, without HTTP, and without deletes.
+threads inside one process, without HTTP, and without deletes. On Linux: 0 errors in 1,000,000
+searches, and 8,390 of 100,000 for the control.
 See [`results/consistency`](results/consistency).
 
 ## Crashes
@@ -71,6 +74,16 @@ restarts in the first row found segment files.
 Raw files with commands and commits are in [`results/crash`](results/crash).
 Windows 11, JDK 25, one laptop.
 
+The same test on Linux (Ubuntu 24.04, ext4, a 4-core cloud machine):
+
+| When a write is confirmed | Confirmed writes | Lost | Kills with loss |
+|---|---|---|---|
+| After the log is synced to disk (default) | 27,684 | **0** | 0 |
+| Before the log is written, which happens every 200 ms | 19,085 | 10,007 | 61 |
+| No log | 7,928 | 7,928 | 62 |
+
+There the default ran alone and the controls ran together, so the numbers of confirmed writes do not compare speed.
+
 What this does not show:
 
 - **Rare loss.** No loss in 80 kills under load still allows a true rate of up to about
@@ -84,7 +97,7 @@ What this does not show:
 `PowerLossTest` simulates power loss with a disk that drops, zeroes or scrambles unsynced
 sectors, loses new file names and brings deleted files back, mixed with process crashes: 1,000 random
 histories with 6 starts each, and nothing confirmed or readable was lost. The same test does report losses when the simulated disk
-ignores sync. No real power cut has been tested, and nothing has been run on Linux yet.
+ignores sync. No real power cut has been tested.
 
 Independent checks found ways to lose confirmed data that all tests had missed:
 [incident 001](docs/incidents/001-recovery-lost-confirmed-data.md),
