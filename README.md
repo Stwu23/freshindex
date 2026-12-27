@@ -23,6 +23,18 @@ The last two rows are controls. They show that the test can detect loss.
 Raw files with commands and commits are in [`results/crash`](results/crash).
 Windows 11, JDK 25, one laptop.
 
+The same test on Linux (Ubuntu 24.04, ext4, JDK 25, a 4-core cloud machine):
+
+| When a write is confirmed | Confirmed writes | Lost | Kills with loss |
+|---|---|---|---|
+| After the log is synced to disk (default) | 50,325 | **0** | 0 |
+| Before the log is written, which happens every 200 ms | 25,601 | 6,884 | 61 |
+| No log | 23,279 | 23,279 | 69 |
+
+The default ran alone and the two controls ran together, so the numbers of confirmed writes
+do not compare speed. A system call trace of two writes on Linux showed the log written, then
+`fdatasync`, then the reply. It also showed the data directory and its parent synced at startup.
+
 What this does not show:
 
 - **Rare loss.** No loss in 80 kills under load still allows a true rate of up to about
@@ -36,7 +48,7 @@ What this does not show:
 `PowerLossTest` simulates power loss with a disk that drops, zeroes or scrambles unsynced
 sectors, mixed with process crashes: 1,000 random histories with 6 starts each, and nothing
 confirmed or readable was lost. The same test does report losses when the simulated disk
-ignores sync. No real power cut has been tested, and nothing has been run on Linux yet.
+ignores sync. No real power cut has been tested, on Windows or Linux.
 
 An independent check of the first version found two ways to lose confirmed data that all
 tests had missed: [incident 001](docs/incidents/001-recovery-lost-confirmed-data.md).
