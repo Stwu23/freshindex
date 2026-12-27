@@ -179,6 +179,32 @@ class ProductStoreTest {
         }
     }
 
+    /** The same after a merge. The oldest log still exists then, but the files on the older list are gone. */
+    @Test void refusesTheManifestFromBeforeAMergeWithoutDeletingAnything() throws Exception {
+        flushBytes = 1;
+        int products = 0;
+        try (var store = open()) {
+            while (store.merges() == 0) { // a merge is installed last, so its entry ends the manifest
+                long flushes = store.flushes();
+                store.submit(Change.put("p" + products++, 1, "x", 1, 1)).get();
+                for (int i = 0; store.flushes() == flushes || products == 4 && store.merges() == 0; i++) {
+                    assertTrue(i < 5000, "no flush or merge within 5 seconds");
+                    Thread.sleep(1);
+                }
+            }
+        }
+        Path manifest = directory.resolve("manifest");
+        byte[] content = Files.readAllBytes(manifest);
+        byte[] damaged = content.clone();
+        damaged[damaged.length - 1] ^= 1;
+        Files.write(manifest, damaged);
+        assertThrows(IOException.class, this::open);
+        Files.write(manifest, content);
+        try (var store = open()) {
+            for (int p = 0; p < products; p++) assertEquals("x", store.get("p" + p).title());
+        }
+    }
+
     @Test void refusesToStartWithoutItsLog() throws Exception {
         try (var store = open()) {
             store.submit(Change.put("a", 1, "x", 1, 1)).get();

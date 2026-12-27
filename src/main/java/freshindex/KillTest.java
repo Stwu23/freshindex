@@ -126,7 +126,9 @@ public final class KillTest {
             if (random.nextInt(5) == 0 && k > 0) {
                 Process process = launch(data);
                 Thread.sleep(random.nextInt(600));
-                process.destroyForcibly().waitFor();
+                // Through the handle: on Linux, Process.destroyForcibly also closes the output read below.
+                process.toHandle().destroyForcibly();
+                process.waitFor();
                 counts.kills++;
                 String line = process.inputReader().readLine();
                 if (line == null) counts.killsBeforeReady++;

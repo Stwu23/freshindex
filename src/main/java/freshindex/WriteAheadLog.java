@@ -33,9 +33,21 @@ final class WriteAheadLog implements Closeable {
     private long end;
     private boolean failed;
 
-    /** {@code last} is false for a log that was finished before a newer one was started. */
+    /**
+     * Takes ownership of the file, also if this fails. {@code last} is false for a log that was finished
+     * before a newer one was started.
+     */
     WriteAheadLog(LogFile file, boolean last, FrameReader reader) throws IOException {
         this.file = file;
+        try {
+            recovery = recover(last, reader);
+        } catch (Throwable e) {
+            file.close();
+            throw e;
+        }
+    }
+
+    private Recovery recover(boolean last, FrameReader reader) throws IOException {
         long size = file.size();
         long frames = 0;
         for (byte[] payload; (payload = readFrame(end, size)) != null; frames++) {
@@ -56,7 +68,7 @@ final class WriteAheadLog implements Closeable {
         // A process can die between write and sync. Its last frame is then readable from the system's
         // cache but not yet on disk, so sync before anyone can see it.
         file.force();
-        recovery = new Recovery(frames, end, discarded);
+        return new Recovery(frames, end, discarded);
     }
 
     long size() {

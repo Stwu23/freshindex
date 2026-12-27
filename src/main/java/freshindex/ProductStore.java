@@ -149,15 +149,16 @@ public final class ProductStore implements Closeable {
             manifest.replace(state);
         }
         // The first log in the manifest always exists. If not, a file was lost, or the end of the manifest
-        // was damaged and this is an older list. Stop before newer files are deleted as leftovers.
+        // was damaged and this is an older list.
         if (!names.contains(file("wal", state.firstLog())))
             throw new IOException("log " + state.firstLog() + ", which the manifest names, is missing");
         for (String name : names) lastFileNumber = Math.max(lastFileNumber, number(name));
         var logs = new TreeMap<Long, String>();
+        var leftovers = new ArrayList<String>();
         for (String name : names) {
             boolean isLog = name.startsWith("wal");
             if (isLog && number(name) >= state.firstLog()) logs.put(number(name), name);
-            else if (isLog || !state.segments().contains(name)) storage.delete(name); // left over from a crash
+            else if (isLog || !state.segments().contains(name)) leftovers.add(name);
         }
 
         var files = new ArrayList<Segment>();
@@ -185,6 +186,9 @@ public final class ProductStore implements Closeable {
         }
         lastFileNumber = Math.max(lastFileNumber, logNumber);
         logBytes = bytesInOlderLogs + log.size();
+        // Only now that everything on the list was read. If the list is outdated because the end of the
+        // manifest was damaged, a file it names is gone, and what looks left over is the only copy.
+        for (String name : leftovers) storage.delete(name);
         return new Recovery(files.size(), frames, bytes, discarded);
     }
 

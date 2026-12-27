@@ -30,7 +30,8 @@ queries of its reduced version.
 - **The absolute numbers are low** because most products have no judgment and count as irrelevant.
   Use them only to compare engines.
 - The rule for plurals was chosen on 2,000 training queries: 0.2482 without a rule, 0.2713 with
-  Harman's, 0.2731 with the one used. The last two are too close to call. `dev-none` and `dev-harman` used a switch that was later removed.
+  Harman's, 0.2731 with the one used. The last two are too close to call. `dev-none`
+  and `dev-harman` used a switch that was later removed.
 
 Raw files are in [`results/quality`](results/quality).
 
@@ -86,8 +87,9 @@ histories with 6 starts each, and nothing confirmed or readable was lost. The sa
 ignores sync. No real power cut has been tested, and nothing has been run on Linux yet.
 
 Independent checks found ways to lose confirmed data that all tests had missed:
-[incident 001](docs/incidents/001-recovery-lost-confirmed-data.md) and
-[incident 002](docs/incidents/002-damaged-manifest-deleted-good-files.md).
+[incident 001](docs/incidents/001-recovery-lost-confirmed-data.md),
+[incident 002](docs/incidents/002-damaged-manifest-deleted-good-files.md) and
+[incident 003](docs/incidents/003-outdated-list-deleted-a-merged-file.md).
 
 ## How it works
 
@@ -105,8 +107,8 @@ GET / search -> take the current snapshot -> read its segments
   the number of the commit that replaced it. A search at commit 7 ignores entries stamped 7 or lower. So
   readers never wait for the writer, and each sees one version of every product.
 - **File changes.** The manifest lists the valid files. It is itself a log: a crash leaves the old
-  list or the new one. Files not on the list are leftovers and are deleted at the next start, but
-  only if the oldest log on the list exists. Otherwise the list is outdated and the server refuses to start.
+  list or the new one. Files not on the list are leftovers. The next start deletes them, but only after it
+  has read every file on the list. If one is missing, the list is outdated and the server refuses to start.
 - **Old files.** A replaced file is deleted once the last search using it has finished.
 - **Order.** A change is synced, then made visible, then confirmed. So no client can
   read a value that a crash could still take away.
@@ -162,6 +164,8 @@ included here. It has no prices or stock, so those are made up.
   and a segment cannot exceed 2 GB. Merges above 1 GB or a sixth of the memory are skipped, so with
   little memory there are more files and slower searches. If writing a file fails, the server
   stops accepting writes. Deletes are remembered forever, and the manifest is never shortened.
+- If the end of the manifest is damaged, the server refuses to start and keeps all product files, but cuts
+  the damaged entry off. The list then has to be repaired by hand.
 - Word statistics still count replaced versions until a merge drops them, as in Lucene.
 - Damage to the last synced frame alone looks like an unfinished write and is cut off. So does
   damage that destroys every later frame header within 16 MB of the end. A log that lost whole
