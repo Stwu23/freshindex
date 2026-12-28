@@ -4,7 +4,7 @@ A product search service in Java that aims to stay correct while prices and stoc
 keep changing, and to keep every confirmed update through a crash.
 
 **Status: in progress.** Stage 2 is done: durable, versioned updates and BM25 search over
-1.2 million products in files. Load tests, a ranking model and live update streams come next.
+1.2 million products in files, measured under load. A ranking model and live update streams come next.
 
 ## Search quality
 
@@ -53,6 +53,28 @@ loses products that are replaced while the search runs. Both ran with 4 reader
 threads inside one process, without HTTP, and without deletes. On Linux: 0 errors in 1,000,000
 searches, and 8,390 of 100,000 for the control.
 See [`results/consistency`](results/consistency).
+
+## Load
+
+A real server with all 1,215,854 products answers searches over HTTP while products are updated. Requests start at
+fixed times and are timed from their planned start, so waiting behind a slow request counts. **The target was
+a search p99 below 100 ms.** Server and client share one 4-core Linux cloud machine.
+
+| Searches/s | Updates/s | Seconds | Search p50 | Search p99 | Search max | Update p99 | Failed |
+|---|---|---|---|---|---|---|---|
+| 200 | 2,000 | 270 | 4.0 ms | **19.4 ms** | 96 ms | 17.5 ms | 1 of 594,000 |
+| 400 | 2,000 | 30 | 6.2 ms | **23.6 ms** | 59 ms | 38.2 ms | 0 |
+| 500 | 2,000 | 30 | 19 ms | 806 ms | 1,828 ms | 1,250 ms | 1,882 of 75,000 |
+
+- **The long run includes background work:** five segment files written and one merge of four of them.
+- **The limit is between 400 and 500 searches a second here.** Beyond it, requests queue up. The server does not
+  turn requests away early, so at 800 a second they wait for many seconds and a sixth or more fail.
+- **Failed requests** at 500 a second, and the one in the long run, were connections closed without an answer.
+  The cause was not traced. The outcome of such an update is unknown, and sending it again is safe.
+- **What this does not show:** a network between client and server, more cores, large merges of the 1.2 million
+  products themselves, or searches with filters.
+
+Raw files are in [`results/load`](results/load).
 
 ## Crashes
 
@@ -161,6 +183,10 @@ java -cp target/freshindex.jar freshindex.KillTest sync 100 4 results/crash/sync
 
 mvn exec:java -Dexec.mainClass=freshindex.ConsistencyExperiment \
   -Dexec.args="snapshot 1000000 6 results/consistency/snapshot.json"
+
+# Load: needs the exported ESCI files, see below
+MAVEN_OPTS=-Xmx4g mvn exec:java -Dexec.mainClass=freshindex.LoadTest \
+  -Dexec.args="data/esci 270 results/load/linux-steady.json 200:2000"
 
 # Search quality: about 80 seconds and 6 GB of memory. Needs the two ESCI parquet files.
 python scripts/export_esci.py path/to/parquet/files
