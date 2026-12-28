@@ -19,7 +19,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 
@@ -109,8 +111,9 @@ final class LoadTest {
         var searchTimes = new long[searches * seconds];
         var updateTimes = new long[updates * seconds];
         long start = System.nanoTime() + 100_000_000;
-        var threads = List.of(Thread.ofPlatform().start(() -> send(client, search, searches, start, searchTimes)),
-                Thread.ofPlatform().start(() -> send(client, update, updates, start, updateTimes)));
+        var failures = new ConcurrentHashMap<String, Long>();
+        var threads = List.of(Thread.ofPlatform().start(() -> send(client, search, searches, start, searchTimes, failures)),
+                Thread.ofPlatform().start(() -> send(client, update, updates, start, updateTimes, failures)));
         for (Thread t : threads) t.join();
         JsonNode after = index(client, base);
         var result = new LinkedHashMap<String, Object>();
@@ -118,6 +121,7 @@ final class LoadTest {
         result.put("updates_per_second", updates);
         result.put("search", summary(searchTimes));
         result.put("update", summary(updateTimes));
+        if (!failures.isEmpty()) result.put("failures", new TreeMap<>(failures));
         result.put("flushes", after.path("flushes").asLong() - before.path("flushes").asLong());
         result.put("merges", after.path("merges").asLong() - before.path("merges").asLong());
         result.put("files_at_end", after.path("files").asInt());
@@ -131,7 +135,8 @@ final class LoadTest {
     }
 
     /** Starts request i at start + i / rate. A failed request is stored as -1. Returns when all are answered. */
-    private static void send(HttpClient client, Requests requests, int rate, long start, long[] times) {
+    private static void send(HttpClient client, Requests requests, int rate, long start, long[] times,
+            Map<String, Long> failures) {
         var replies = new ArrayList<CompletableFuture<?>>();
         for (int i = 0; i < times.length; i++) {
             int n = i;
@@ -142,7 +147,10 @@ final class LoadTest {
                 if (r.body != null) builder.PUT(HttpRequest.BodyPublishers.ofString(r.body));
                 for (long wait; (wait = planned - System.nanoTime()) > 0; ) LockSupport.parkNanos(wait);
                 replies.add(client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).handle((reply, e) -> {
-                    times[n] = e == null && reply.statusCode() == 200 ? System.nanoTime() - planned : -1;
+                    boolean ok = e == null && reply.statusCode() == 200;
+                    times[n] = ok ? System.nanoTime() - planned : -1;
+                    if (!ok) failures.merge(e == null ? "status " + reply.statusCode()
+                            : String.valueOf(e.getCause() == null ? e : e.getCause()), 1L, Long::sum);
                     return null;
                 }));
             } catch (Exception e) {
