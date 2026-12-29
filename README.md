@@ -60,17 +60,28 @@ A real server with all 1,215,854 products answers searches over HTTP while produ
 fixed times and are timed from their planned start, so waiting behind a slow request counts. **The target was
 a search p99 below 100 ms.** Server and client share one 4-core Linux cloud machine.
 
-| Searches/s | Updates/s | Seconds | Search p50 | Search p99 | Search max | Update p99 | Failed |
+| Searches/s | Updates/s | Search p50 | Search p99 | Update p99 | Searches refused | Updates refused | Failed |
 |---|---|---|---|---|---|---|---|
-| 200 | 2,000 | 270 | 4.0 ms | **19.4 ms** | 96 ms | 17.5 ms | 1 of 594,000 |
-| 400 | 2,000 | 30 | 6.2 ms | **23.6 ms** | 59 ms | 38.2 ms | 0 |
-| 500 | 2,000 | 30 | 19 ms | 806 ms | 1,828 ms | 1,250 ms | 1,882 of 75,000 |
+| 200 | 2,000 | 4.3 ms | **28 ms** | 44 ms | 0 | 0 | 0 |
+| 400 | 2,000 | 6.7 ms | **30 ms** | 38 ms | 0 | 0 | 0 |
+| 500 | 2,000 | 31 ms | **71 ms** | 46 ms | 3% | 0 | 0 |
+| 800 | 2,000 | 55 ms | **78 ms** | 53 ms | 40% | 0 | 0 |
+| 200 | 8,000 | 64 ms | 194 ms | 367 ms | 3% | 20% | 0 |
 
-- **The long run includes background work:** five segment files written and one merge of four of them.
-- **The limit is between 400 and 500 searches a second here.** Beyond it, requests queue up. The server does not
-  turn requests away early, so at 800 a second they wait for many seconds and a sixth or more fail.
-- **Failed requests** at 500 a second, and the one in the long run, were connections closed without an answer.
-  The cause was not traced. The outcome of such an update is unknown, and sending it again is safe.
+Each row is 30 seconds. p50 and p99 cover the requests that were answered, not the refused ones.
+
+- **Overload.** The server runs at most one search per processor, minus one, and refuses a search that cannot start
+  within 50 ms. It also refuses writes beyond 1,000 unanswered ones. A refusal is status 429 and means that
+  nothing was done. When the load drops, the next requests are fast again.
+- **Before these limits** the server accepted everything. At 800 searches a second the p99 was 19.8 seconds, and 18% of all
+  requests failed ([`linux-steps.json`](results/load/linux-steps.json)).
+- **The target is missed at 8,000 updates a second.** Requests that wait before the server reads them are not covered
+  by the 50 ms.
+- **Closed connections.** Most of the earlier failures were connections closed without an answer, so clients could not know
+  whether an update was saved. The JDK's server closes connections beyond 200 idle ones. In a one-off comparison at
+  500 searches a second, raising only that limit reduced failures from 2,143 to 0.
+- **Background work.** An earlier run of 270 seconds at 200 searches and 2,000 updates a second, before the limits,
+  included five new segment files and one merge of four: search p99 19.4 ms, 1 of 594,000 requests failed.
 - **What this does not show:** a network between client and server, more cores, large merges of the 1.2 million
   products themselves, or searches with filters.
 
@@ -170,7 +181,7 @@ GET / search -> take the current snapshot -> read its segments
 | `GET /health` | Index sizes. 200, or 503 after a disk failure |
 
 Writes return `{"applied": true|false, "version": current}`. A 503 means the outcome is
-unknown; sending the same version again is safe.
+unknown; sending the same version again is safe. A 429 means the server is overloaded and did nothing.
 
 ## Run
 
@@ -186,7 +197,7 @@ mvn exec:java -Dexec.mainClass=freshindex.ConsistencyExperiment \
 
 # Load: needs the exported ESCI files, see below
 MAVEN_OPTS=-Xmx4g mvn exec:java -Dexec.mainClass=freshindex.LoadTest \
-  -Dexec.args="data/esci 270 results/load/linux-steady.json 200:2000"
+  -Dexec.args="data/esci 30 results/load/linux-limits.json 200:2000 800:2000"
 
 # Search quality: about 80 seconds and 6 GB of memory. Needs the two ESCI parquet files.
 python scripts/export_esci.py path/to/parquet/files
@@ -216,4 +227,5 @@ included here. It has no prices or stock, so those are made up.
 - Windows cannot sync a directory, so there a new log file's name may not survive a power cut. A missing
   log is noticed only if it is the oldest one in use.
   On Linux only the data directory and its parent are synced, so create deeper paths beforehand.
+- The server keeps up to 10,000 idle connections open. Each needs a file descriptor, so raise a low `ulimit -n`.
 - One machine, no replication. The server listens on localhost only and has no login.
