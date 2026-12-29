@@ -28,7 +28,8 @@ import java.util.concurrent.locks.LockSupport;
 /**
  * Searches a real server over HTTP while products are updated. Requests start at fixed times, whether
  * or not earlier ones have finished, and each is timed from its planned start. So a server that stalls
- * is charged for everything that had to wait. The client runs on the same machine.
+ * is charged for everything that had to wait. Requests refused with status 429 are counted and timed
+ * separately. The client runs on the same machine.
  *
  * <p>Arguments: folder with the exported ESCI files, seconds per step, output file, then steps as
  * SEARCHES:UPDATES per second.
@@ -108,8 +109,8 @@ final class LoadTest {
     private static Map<String, Object> step(HttpClient client, String base, Requests search, Requests update, int searches,
             int updates, int seconds) throws Exception {
         JsonNode before = index(client, base);
-        var searchTimes = new long[searches * seconds];
-        var updateTimes = new long[updates * seconds];
+        var searchTimes = new Times(searches * seconds);
+        var updateTimes = new Times(updates * seconds);
         long start = System.nanoTime() + 100_000_000;
         var failures = new ConcurrentHashMap<String, Long>();
         var threads = List.of(Thread.ofPlatform().start(() -> send(client, search, searches, start, searchTimes, failures)),
@@ -134,11 +135,18 @@ final class LoadTest {
                 HttpResponse.BodyHandlers.ofString()).body()).required("index");
     }
 
-    /** Starts request i at start + i / rate. A failed request is stored as -1. Returns when all are answered. */
-    private static void send(HttpClient client, Requests requests, int rate, long start, long[] times,
+    /** Nanoseconds by request, -1 if it did not end that way. */
+    private record Times(long[] answered, long[] refused) {
+        Times(int n) {
+            this(new long[n], new long[n]);
+        }
+    }
+
+    /** Starts request i at start + i / rate. Returns when all are answered. */
+    private static void send(HttpClient client, Requests requests, int rate, long start, Times times,
             Map<String, Long> failures) {
         var replies = new ArrayList<CompletableFuture<?>>();
-        for (int i = 0; i < times.length; i++) {
+        for (int i = 0; i < times.answered.length; i++) {
             int n = i;
             long planned = start + i * 1_000_000_000L / rate;
             try {
@@ -147,9 +155,11 @@ final class LoadTest {
                 if (r.body != null) builder.PUT(HttpRequest.BodyPublishers.ofString(r.body));
                 for (long wait; (wait = planned - System.nanoTime()) > 0; ) LockSupport.parkNanos(wait);
                 replies.add(client.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).handle((reply, e) -> {
-                    boolean ok = e == null && reply.statusCode() == 200;
-                    times[n] = ok ? System.nanoTime() - planned : -1;
-                    if (!ok) failures.merge(e == null ? "status " + reply.statusCode()
+                    int status = e == null ? reply.statusCode() : 0;
+                    long time = System.nanoTime() - planned;
+                    times.answered[n] = status == 200 ? time : -1;
+                    times.refused[n] = status == 429 ? time : -1;
+                    if (status != 200 && status != 429) failures.merge(e == null ? "status " + reply.statusCode()
                             : String.valueOf(e.getCause() == null ? e : e.getCause()), 1L, Long::sum);
                     return null;
                 }));
@@ -160,14 +170,21 @@ final class LoadTest {
         replies.forEach(CompletableFuture::join);
     }
 
-    private static Map<String, Object> summary(long[] times) {
-        long[] ok = Arrays.stream(times).filter(t -> t >= 0).sorted().toArray();
+    private static Map<String, Object> summary(Times times) {
+        long[] ok = Arrays.stream(times.answered).filter(t -> t >= 0).sorted().toArray();
+        long[] refused = Arrays.stream(times.refused).filter(t -> t >= 0).sorted().toArray();
         var m = new LinkedHashMap<String, Object>();
-        m.put("requests", times.length);
-        m.put("failed", times.length - ok.length);
+        m.put("requests", times.answered.length);
+        m.put("failed", times.answered.length - ok.length - refused.length);
+        m.put("refused", refused.length);
+        if (refused.length > 0) m.put("refused_ms_p99", percentile(refused, 99));
         if (ok.length == 0) return m;
-        for (int p : new int[] {50, 95, 99}) m.put("ms_p" + p, Math.round(ok[(int) ((ok.length - 1L) * p / 100)] / 1e4) / 100.0);
+        for (int p : new int[] {50, 95, 99}) m.put("ms_p" + p, percentile(ok, p));
         m.put("ms_max", Math.round(ok[ok.length - 1] / 1e4) / 100.0);
         return m;
+    }
+
+    private static double percentile(long[] sorted, int p) {
+        return Math.round(sorted[(int) ((sorted.length - 1L) * p / 100)] / 1e4) / 100.0;
     }
 }

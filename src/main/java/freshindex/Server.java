@@ -13,10 +13,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /** HTTP interface. Listens on localhost only: there is no authentication yet. */
 public final class Server {
@@ -28,6 +31,22 @@ public final class Server {
     private static final int MAX_QUERY = 1000, MAX_LIMIT = 1000;
     private static final String PREFIX = "/docs/";
 
+    static {
+        // By default the JDK's server closes connections beyond 200 idle ones, even while a client is
+        // sending its next request on one. The client then never learns whether its update was saved.
+        String idle = "sun.net.httpserver.maxIdleConnections";
+        if (System.getProperty(idle) == null) System.setProperty(idle, "10000");
+    }
+
+    /**
+     * How much work is accepted. A search that cannot start within {@code searchWaitMillis}, or a write
+     * beyond {@code writes} unanswered ones, is refused at once, so that the others stay fast.
+     */
+    record Limits(int searches, long searchWaitMillis, int writes) {
+        /** One processor is left for writes and for reading requests, because a search does not pause. */
+        static final Limits DEFAULT = new Limits(Math.max(1, Runtime.getRuntime().availableProcessors() - 1), 50, 1000);
+    }
+
     /** Boxed types, so a missing field is rejected instead of silently becoming 0. */
     private record PutBody(Long version, String title, Long priceCents, Integer stock) {}
 
@@ -35,11 +54,19 @@ public final class Server {
 
     private static final class TooLarge extends Exception {}
 
+    /** The request was refused before it had any effect. */
+    private static final class Overloaded extends Exception {}
+
     private final ProductStore store;
     private final HttpServer http;
+    private final long searchWaitMillis;
+    private final Semaphore searches, writes;
 
-    Server(ProductStore store, int port) throws IOException {
+    Server(ProductStore store, int port, Limits limits) throws IOException {
         this.store = store;
+        searchWaitMillis = limits.searchWaitMillis;
+        searches = new Semaphore(limits.searches, true); // fair: the longest waiting goes first
+        writes = new Semaphore(limits.writes);
         http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 1024);
         http.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         http.createContext("/", this::handle);
@@ -62,6 +89,9 @@ public final class Server {
                 response = route(exchange);
             } catch (TooLarge e) {
                 response = error(413, "body is larger than " + MAX_BODY + " bytes");
+            } catch (Overloaded e) {
+                exchange.getResponseHeaders().set("Retry-After", "1");
+                response = error(429, "overloaded, nothing was done, try again later");
             } catch (JsonProcessingException e) {
                 response = error(400, "invalid JSON: " + e.getOriginalMessage());
             } catch (IllegalArgumentException e) {
@@ -79,7 +109,7 @@ public final class Server {
     }
 
     private Response route(HttpExchange exchange)
-            throws IOException, TooLarge, ExecutionException, InterruptedException {
+            throws IOException, TooLarge, Overloaded, ExecutionException, InterruptedException {
         String path = exchange.getRequestURI().getRawPath();
         String method = exchange.getRequestMethod();
         if (path.equals("/health")) {
@@ -127,7 +157,7 @@ public final class Server {
         return body;
     }
 
-    private Response search(Map<String, String> parameters) {
+    private Response search(Map<String, String> parameters) throws Overloaded, InterruptedException {
         for (String name : parameters.keySet())
             if (!Set.of("q", "limit", "maxPriceCents", "inStock").contains(name))
                 throw new IllegalArgumentException("unknown parameter " + name);
@@ -139,7 +169,14 @@ public final class Server {
         String price = parameters.get("maxPriceCents");
         String inStock = parameters.getOrDefault("inStock", "false");
         if (!inStock.equals("true") && !inStock.equals("false")) throw new IllegalArgumentException("inStock must be true or false");
-        var hits = store.search(new Searcher.Query(text, limit, price == null ? null : Long.valueOf(price), inStock.equals("true")));
+        var query = new Searcher.Query(text, limit, price == null ? null : Long.valueOf(price), inStock.equals("true"));
+        List<Searcher.Hit> hits;
+        if (!searches.tryAcquire(searchWaitMillis, TimeUnit.MILLISECONDS)) throw new Overloaded();
+        try {
+            hits = store.search(query);
+        } finally {
+            searches.release();
+        }
         var body = new ArrayList<Map<String, Object>>();
         for (var hit : hits) {
             var product = json(hit.product());
@@ -149,8 +186,13 @@ public final class Server {
         return new Response(200, Map.of("hits", body));
     }
 
-    private Response write(Change change) throws ExecutionException, InterruptedException {
-        return new Response(200, store.submit(change).get());
+    private Response write(Change change) throws Overloaded, ExecutionException, InterruptedException {
+        if (!writes.tryAcquire()) throw new Overloaded();
+        try {
+            return new Response(200, store.submit(change).get());
+        } finally {
+            writes.release();
+        }
     }
 
     private static long versionParameter(Map<String, String> parameters) {
@@ -203,7 +245,7 @@ public final class Server {
         var durability = ProductStore.Durability.valueOf(options.get("--durability").toUpperCase());
         var store = new ProductStore(Storage.open(Path.of(options.get("--data"))), durability, flushBytes);
         try {
-            return new Server(store, port);
+            return new Server(store, port, Limits.DEFAULT);
         } catch (Throwable e) {
             store.close(); // its writer thread would keep the process alive, holding the lock
             throw e;
