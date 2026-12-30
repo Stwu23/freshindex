@@ -59,7 +59,8 @@
         <executions><execution><phase>package</phase><goals><goal>shade</goal></goals>
           <configuration>
             <createDependencyReducedPom>false</createDependencyReducedPom>
-            <transformers><transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"><mainClass>freshindex.Server</mainClass></transformer></transformers>
+            <transformers><transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"><mainClass>freshindex.Server</mainClass>
+<manifestEntries><Enable-Native-Access>ALL-UNNAMED</Enable-Native-Access></manifestEntries></transformer></transformers>
           </configuration>
         </execution></executions>
       </plugin>

@@ -233,13 +233,13 @@ Needs JDK 25 and Maven 3.9.
 
 ```bash
 mvn package
-java -jar target/freshindex.jar --data data --port 8080
+java -jar target/freshindex.jar --data data/index --port 8080
 java -cp target/freshindex.jar freshindex.KillTest sync 100 4 results/crash/sync.json
 
 # With the ranking model (68 MB)
 curl -LO https://github.com/Stwu23/product-search-ranking/releases/download/v0.1/student-l2-distilled.zip
 unzip student-l2-distilled.zip -d data && mv data/student-l2-distilled data/model
-java -jar target/freshindex.jar --data data --port 8080 --model data/model
+java -jar target/freshindex.jar --data data/index --port 8080 --model data/model
 
 mvn exec:java -Dexec.mainClass=freshindex.ConsistencyExperiment \
   -Dexec.args="snapshot 1000000 6 results/consistency/snapshot.json"
