@@ -38,8 +38,13 @@ def main() -> None:
     examples = examples[(examples.product_locale == "us") & (examples.small_version == 1)]
     train = examples[examples.split == "train"]
     chosen = np.random.default_rng(0).choice(np.sort(train.query_id.unique()), size=2000, replace=False)
-    # Choices about text processing are made on "dev". "test" is only for the final comparison.
-    for name, part in [("dev", train[train.query_id.isin(chosen)]), ("test", examples[examples.split == "test"])]:
+    # The ranking model learned from most "dev" queries. These 2,000 were held out from its training:
+    # the same rule as split_train_dev in github.com/Stwu23/product-search-ranking.
+    text = train["query"].str.lower().str.strip()
+    held_out = set(np.random.default_rng(42).choice(np.sort(text.unique()), size=2000, replace=False))
+    # Choices about text processing are made on "dev", choices about reranking on "heldout".
+    # "test" is only for the final comparison.
+    for name, part in [("dev", train[train.query_id.isin(chosen)]), ("heldout", train[text.isin(held_out)]), ("test", examples[examples.split == "test"])]:
         queries = part.drop_duplicates("query_id")
         write(pd.DataFrame({"id": queries.query_id, "text": clean(queries["query"])}), args.out / f"{name}-queries.tsv")
         write(pd.DataFrame({"query": part.query_id, "product": part.product_id, "gain": part.esci_label.map(GAINS)}),

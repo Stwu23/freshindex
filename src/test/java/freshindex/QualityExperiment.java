@@ -22,7 +22,8 @@ import org.apache.lucene.analysis.standard.StandardAnalyzer;
  * Compares search quality with Lucene on all English ESCI products. Products without a judgment count
  * as irrelevant, so the numbers are too low in absolute terms and only useful for comparison.
  *
- * <p>Arguments: folder with the exported files, dev|test, output file.
+ * <p>Arguments: folder with the exported files, dev|heldout|test, output file, and
+ * optionally the folder of a ranking model.
  */
 final class QualityExperiment {
     private static final int DEPTH = 100;
@@ -68,6 +69,14 @@ final class QualityExperiment {
             if (store.stats().products() != products.size()) throw new AssertionError("products lost");
             measure("freshindex", (q, n) -> store.search(new Searcher.Query(q, n, null, false)).stream()
                     .map(h -> h.product().id()).toList(), queries, data.resolve(args[1] + "-freshindex.run"), scores, report);
+            if (args.length > 3) {
+                Reranker reranker = Reranker.load(Path.of(args[3]));
+                // The same steps as in Server, so the top 10 needs the best 20.
+                measure("freshindex_reranked", (q, n) -> reranker.rerank(q, store.search(new Searcher.Query(q,
+                        Math.max(n, Reranker.DEPTH), null, false))).stream().limit(n).map(h -> h.product().id()).toList(),
+                        queries, data.resolve(args[1] + "-reranked.run"), scores, report);
+                report.put("reranked_minus_freshindex", difference(scores.get("freshindex_reranked"), scores.get("freshindex")));
+            }
         }
         var analyzers = new LinkedHashMap<String, org.apache.lucene.analysis.Analyzer>();
         analyzers.put("lucene_same_words", LuceneIndex.sameWords());

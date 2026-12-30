@@ -42,9 +42,11 @@ public final class Server {
      * How much work is accepted. A search that cannot start within {@code searchWaitMillis}, or a write
      * beyond {@code writes} unanswered ones, is refused at once, so that the others stay fast.
      */
-    record Limits(int searches, long searchWaitMillis, int writes) {
+    record Limits(int searches, int reranks, long searchWaitMillis, int writes) {
         /** One processor is left for writes and for reading requests, because a search does not pause. */
-        static final Limits DEFAULT = new Limits(Math.max(1, Runtime.getRuntime().availableProcessors() - 1), 50, 1000);
+        private static final int SEARCHES = Math.max(1, Runtime.getRuntime().availableProcessors() - 1);
+        /** Reranking takes several times as long as searching, so one place stays free for quick searches. */
+        static final Limits DEFAULT = new Limits(SEARCHES, Math.max(1, SEARCHES - 1), 50, 1000);
     }
 
     /** Boxed types, so a missing field is rejected instead of silently becoming 0. */
@@ -60,10 +62,14 @@ public final class Server {
     private final ProductStore store;
     private final HttpServer http;
     private final long searchWaitMillis;
-    private final Semaphore searches, writes;
+    private final Semaphore searches, reranks, writes;
+    private final Reranker reranker;
 
-    Server(ProductStore store, int port, Limits limits) throws IOException {
+    /** Without a model, {@code reranker} is null. */
+    Server(ProductStore store, int port, Limits limits, Reranker reranker) throws IOException {
         this.store = store;
+        this.reranker = reranker;
+        reranks = new Semaphore(limits.reranks);
         searchWaitMillis = limits.searchWaitMillis;
         searches = new Semaphore(limits.searches, true); // fair: the longest waiting goes first
         writes = new Semaphore(limits.writes);
@@ -159,7 +165,7 @@ public final class Server {
 
     private Response search(Map<String, String> parameters) throws Overloaded, InterruptedException {
         for (String name : parameters.keySet())
-            if (!Set.of("q", "limit", "maxPriceCents", "inStock").contains(name))
+            if (!Set.of("q", "limit", "maxPriceCents", "inStock", "rerank").contains(name))
                 throw new IllegalArgumentException("unknown parameter " + name);
         String text = parameters.get("q");
         if (text == null) throw new IllegalArgumentException("the q parameter is required");
@@ -167,23 +173,42 @@ public final class Server {
         int limit = Integer.parseInt(parameters.getOrDefault("limit", "10"));
         if (limit < 1 || limit > MAX_LIMIT) throw new IllegalArgumentException("limit must be 1 to " + MAX_LIMIT);
         String price = parameters.get("maxPriceCents");
-        String inStock = parameters.getOrDefault("inStock", "false");
-        if (!inStock.equals("true") && !inStock.equals("false")) throw new IllegalArgumentException("inStock must be true or false");
-        var query = new Searcher.Query(text, limit, price == null ? null : Long.valueOf(price), inStock.equals("true"));
+        boolean rerank = flag(parameters, "rerank");
+        if (rerank && reranker == null) throw new IllegalArgumentException("rerank needs a server with a model");
+        var query = new Searcher.Query(text, rerank ? Math.max(limit, Reranker.DEPTH) : limit,
+                price == null ? null : Long.valueOf(price), flag(parameters, "inStock"));
+        boolean reranked = false;
         List<Searcher.Hit> hits;
         if (!searches.tryAcquire(searchWaitMillis, TimeUnit.MILLISECONDS)) throw new Overloaded();
         try {
             hits = store.search(query);
+            // When the server is busy, an answer in the simpler order is better than none.
+            if (rerank && !searches.hasQueuedThreads() && reranks.tryAcquire()) {
+                try {
+                    hits = reranker.rerank(text, hits);
+                    reranked = true;
+                } catch (IllegalStateException e) {
+                    e.printStackTrace(); // the BM25 order is still a good answer
+                } finally {
+                    reranks.release();
+                }
+            }
         } finally {
             searches.release();
         }
         var body = new ArrayList<Map<String, Object>>();
-        for (var hit : hits) {
+        for (var hit : hits.subList(0, Math.min(limit, hits.size()))) {
             var product = json(hit.product());
             product.put("score", hit.score());
             body.add(product);
         }
-        return new Response(200, Map.of("hits", body));
+        return new Response(200, rerank ? Map.of("hits", body, "reranked", reranked) : Map.of("hits", body));
+    }
+
+    private static boolean flag(Map<String, String> parameters, String name) {
+        String value = parameters.getOrDefault(name, "false");
+        if (!value.equals("true") && !value.equals("false")) throw new IllegalArgumentException(name + " must be true or false");
+        return value.equals("true");
     }
 
     private Response write(Change change) throws Overloaded, ExecutionException, InterruptedException {
@@ -234,18 +259,20 @@ public final class Server {
 
     static Server start(String... args) throws IOException {
         var options = new LinkedHashMap<>(Map.of("--data", "data", "--port", "8080", "--durability", "sync",
-                "--flush-bytes", String.valueOf(ProductStore.DEFAULT_FLUSH_BYTES)));
+                "--flush-bytes", String.valueOf(ProductStore.DEFAULT_FLUSH_BYTES), "--model", ""));
         for (int i = 0; i < args.length; i += 2) {
             if (!options.containsKey(args[i]) || i + 1 == args.length) throw new IllegalArgumentException(
-                    "usage: [--data DIR] [--port N] [--durability sync|periodic|none] [--flush-bytes N]");
+                    "usage: [--data DIR] [--port N] [--durability sync|periodic|none] [--flush-bytes N] [--model DIR]");
             options.put(args[i], args[i + 1]);
         }
         int port = Integer.parseInt(options.get("--port"));
         long flushBytes = Long.parseLong(options.get("--flush-bytes"));
         var durability = ProductStore.Durability.valueOf(options.get("--durability").toUpperCase());
+        String model = options.get("--model");
+        Reranker reranker = model.isEmpty() ? null : Reranker.load(Path.of(model));
         var store = new ProductStore(Storage.open(Path.of(options.get("--data"))), durability, flushBytes);
         try {
-            return new Server(store, port, Limits.DEFAULT);
+            return new Server(store, port, Limits.DEFAULT, reranker);
         } catch (Throwable e) {
             store.close(); // its writer thread would keep the process alive, holding the lock
             throw e;

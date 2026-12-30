@@ -80,7 +80,7 @@ class ServerTest {
 
     @Test void refusesSearchesBeyondTheLimitButStillReadsAndWrites() throws Exception {
         server.stop();
-        server = limited(new SimulatedStorage(Integer.MAX_VALUE, true, new Random(0)), new Server.Limits(0, 1, 1));
+        server = limited(new SimulatedStorage(Integer.MAX_VALUE, true, new Random(0)), new Server.Limits(0, 1, 1, 1), null);
         assertEquals("200", send("PUT", "/docs/1", TEA).substring(0, 3));
         assertEquals("200", send("GET", "/docs/1", "").substring(0, 3));
         assertEquals("429", send("GET", "/search?q=tea", "").substring(0, 3));
@@ -104,7 +104,7 @@ class ServerTest {
             }
         };
         server.stop();
-        server = limited(disk, new Server.Limits(1, 1000, 1));
+        server = limited(disk, new Server.Limits(1, 1, 1000, 1), null);
         disk.slow = true;
         try (var other = Executors.newVirtualThreadPerTaskExecutor()) {
             var first = other.submit(() -> send("PUT", "/docs/1", TEA));
@@ -126,10 +126,44 @@ class ServerTest {
         }
     }
 
+    @Test void reranksWhenThereIsRoom() throws Exception {
+        assertEquals("400", send("GET", "/search?q=tea&rerank=true", "").substring(0, 3)); // no model
+        Reranker longestFirst = (query, titles) -> {
+            var scores = new float[titles.size()];
+            for (int i = 0; i < scores.length; i++) scores[i] = titles.get(i).length();
+            return scores;
+        };
+        for (int reranks : new int[] {1, 0}) {
+            server.stop();
+            server = limited(new SimulatedStorage(Integer.MAX_VALUE, true, new Random(0)), new Server.Limits(1, reranks, 1000, 9), longestFirst);
+            // BM25 prefers short titles, so product 25 is outside the 20 that are reranked.
+            for (int i = 1; i <= 25; i++) send("PUT", "/docs/" + i, TEA.replace("\"tea\"", "\"tea" + " cup".repeat(i) + "\""));
+            String best = reranks == 1 ? "20" : "1";
+            for (int i = 0; i < 3; i++) // each request must give its place back
+                assertEquals(List.of(best), search("q=tea&limit=1&rerank=true"));
+            assertTrue(send("GET", "/search?q=tea&rerank=true", "").contains("\"reranked\":" + (reranks == 1)));
+            assertEquals(List.of("1"), search("q=tea&limit=1"));
+            var all = search("q=tea&limit=100&rerank=true");
+            assertEquals(25, all.size());
+            assertEquals(List.of("21", "22", "23", "24", "25"), all.subList(20, 25));
+        }
+    }
+
+    @Test void aFailingModelDoesNotBreakSearch() throws Exception {
+        server.stop();
+        server = limited(new SimulatedStorage(Integer.MAX_VALUE, true, new Random(0)), new Server.Limits(1, 1, 1000, 9), (query, titles) -> {
+            throw new IllegalStateException("simulated");
+        });
+        send("PUT", "/docs/1", TEA);
+        send("PUT", "/docs/2", TEA);
+        for (int i = 0; i < 3; i++) assertEquals(List.of("1", "2"), search("q=tea&rerank=true"));
+        assertTrue(send("GET", "/search?q=tea&rerank=true", "").contains("\"reranked\":false"));
+    }
+
     private static final String TEA = "{\"version\":1,\"title\":\"tea\",\"priceCents\":1,\"stock\":1}";
 
-    private static Server limited(Storage storage, Server.Limits limits) throws Exception {
-        return new Server(new ProductStore(storage, ProductStore.Durability.SYNC, ProductStore.DEFAULT_FLUSH_BYTES), 0, limits);
+    private static Server limited(Storage storage, Server.Limits limits, Reranker reranker) throws Exception {
+        return new Server(new ProductStore(storage, ProductStore.Durability.SYNC, ProductStore.DEFAULT_FLUSH_BYTES), 0, limits, reranker);
     }
 
     /** It once kept running without serving, and held the lock on its data. */

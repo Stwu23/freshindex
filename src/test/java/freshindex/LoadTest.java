@@ -31,12 +31,13 @@ import java.util.concurrent.locks.LockSupport;
  * is charged for everything that had to wait. Requests refused with status 429 are counted and timed
  * separately. The client runs on the same machine.
  *
- * <p>Arguments: folder with the exported ESCI files, seconds per step, output file, then steps as
- * SEARCHES:UPDATES per second.
+ * <p>Arguments: folder with the exported ESCI files, seconds per step, output file, folder of a ranking
+ * model or -, then steps as SEARCHES:UPDATES per second. With ":rerank" added, every search asks for reranking.
  */
 final class LoadTest {
     private static final ObjectMapper JSON = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private static final int WARM_UP_SECONDS = 15;
+    private static final AtomicLong RERANKED = new AtomicLong();
 
     private record Request(URI uri, String body) {}
 
@@ -66,8 +67,10 @@ final class LoadTest {
         report.put("seconds_per_step", seconds);
         var steps = new ArrayList<Map<String, Object>>();
         report.put("steps", steps);
-        Process server = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx3g",
-                "-cp", "target/freshindex.jar", "freshindex.Server", "--data", data.toString(), "--port", "0")
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx3g",
+                "-cp", "target/freshindex.jar", "freshindex.Server", "--data", data.toString(), "--port", "0"));
+        if (!args[3].equals("-")) command.addAll(List.of("--model", args[3]));
+        Process server = new ProcessBuilder(command)
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try (var client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build()) {
             String ready = server.inputReader().readLine();
@@ -77,6 +80,7 @@ final class LoadTest {
             var random = new Random(1);
             Requests search = i -> new Request(URI.create(base + "/search?limit=10&q="
                     + URLEncoder.encode(queries.get(i % queries.size()), StandardCharsets.UTF_8)), null);
+            Requests reranked = i -> new Request(URI.create(search.get(i).uri + "&rerank=true"), null);
             Requests update = i -> {
                 String[] p = products.get(random.nextInt(products.size()));
                 long v = version.incrementAndGet();
@@ -84,9 +88,10 @@ final class LoadTest {
                         Map.of("version", v, "title", p[1], "priceCents", v % 20_000, "stock", v % 50)));
             };
             step(client, base, search, update, 50, 500, WARM_UP_SECONDS); // not reported
-            for (String step : List.of(args).subList(3, args.length)) {
+            if (!args[3].equals("-")) step(client, base, reranked, update, 20, 500, WARM_UP_SECONDS);
+            for (String step : List.of(args).subList(4, args.length)) {
                 String[] rates = step.split(":");
-                var result = step(client, base, search, update, Integer.parseInt(rates[0]), Integer.parseInt(rates[1]), seconds);
+                var result = step(client, base, rates.length > 2 ? reranked : search, update, Integer.parseInt(rates[0]), Integer.parseInt(rates[1]), seconds);
                 System.out.println(result);
                 steps.add(result);
             }
@@ -109,6 +114,7 @@ final class LoadTest {
     private static Map<String, Object> step(HttpClient client, String base, Requests search, Requests update, int searches,
             int updates, int seconds) throws Exception {
         JsonNode before = index(client, base);
+        RERANKED.set(0);
         var searchTimes = new Times(searches * seconds);
         var updateTimes = new Times(updates * seconds);
         long start = System.nanoTime() + 100_000_000;
@@ -121,6 +127,7 @@ final class LoadTest {
         result.put("searches_per_second", searches);
         result.put("updates_per_second", updates);
         result.put("search", summary(searchTimes));
+        if (RERANKED.get() > 0) result.put("searches_reranked", RERANKED.get());
         result.put("update", summary(updateTimes));
         if (!failures.isEmpty()) result.put("failures", new TreeMap<>(failures));
         result.put("flushes", after.path("flushes").asLong() - before.path("flushes").asLong());
@@ -158,6 +165,7 @@ final class LoadTest {
                     int status = e == null ? reply.statusCode() : 0;
                     long time = System.nanoTime() - planned;
                     times.answered[n] = status == 200 ? time : -1;
+                    if (status == 200 && reply.body().contains("\"reranked\":true")) RERANKED.incrementAndGet();
                     times.refused[n] = status == 429 ? time : -1;
                     if (status != 200 && status != 429) failures.merge(e == null ? "status " + reply.statusCode()
                             : String.valueOf(e.getCause() == null ? e : e.getCause()), 1L, Long::sum);
