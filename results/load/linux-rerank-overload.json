@@ -1,0 +1,62 @@
+{
+  "products" : 1215854,
+  "seconds_per_step" : 30,
+  "steps" : [ {
+    "searches_per_second" : 800,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 24000,
+      "failed" : 0,
+      "refused" : 5791,
+      "refused_ms_p99" : 109.34,
+      "ms_p50" : 53.84,
+      "ms_p95" : 64.98,
+      "ms_p99" : 72.05,
+      "ms_max" : 168.9
+    },
+    "searches_reranked" : 7,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 3.69,
+      "ms_p95" : 14.87,
+      "ms_p99" : 42.46,
+      "ms_max" : 133.58
+    },
+    "flushes" : 1,
+    "merges" : 0,
+    "files_at_end" : 2,
+    "seconds" : 30.0
+  }, {
+    "searches_per_second" : 20,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 600,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 28.12,
+      "ms_p95" : 43.67,
+      "ms_p99" : 54.07,
+      "ms_max" : 92.88
+    },
+    "searches_reranked" : 600,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 0.81,
+      "ms_p95" : 3.01,
+      "ms_p99" : 15.36,
+      "ms_max" : 95.05
+    },
+    "flushes" : 0,
+    "merges" : 0,
+    "files_at_end" : 2,
+    "seconds" : 30.0
+  } ],
+  "cores" : 4,
+  "commit" : "e2ed88d",
+  "java" : "Ubuntu 25.0.5.1+2-1-24.04.1-Ubuntu",
+  "os" : "Linux amd64"
+}

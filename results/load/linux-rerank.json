@@ -1,0 +1,165 @@
+{
+  "products" : 1215854,
+  "seconds_per_step" : 30,
+  "steps" : [ {
+    "searches_per_second" : 20,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 600,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 27.64,
+      "ms_p95" : 42.34,
+      "ms_p99" : 50.96,
+      "ms_max" : 69.28
+    },
+    "searches_reranked" : 600,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 0.73,
+      "ms_p95" : 3.51,
+      "ms_p99" : 15.37,
+      "ms_max" : 66.81
+    },
+    "flushes" : 1,
+    "merges" : 0,
+    "files_at_end" : 2,
+    "seconds" : 30.0
+  }, {
+    "searches_per_second" : 50,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 1500,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 27.24,
+      "ms_p95" : 42.78,
+      "ms_p99" : 52.42,
+      "ms_max" : 77.11
+    },
+    "searches_reranked" : 1469,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 0.74,
+      "ms_p95" : 4.99,
+      "ms_p99" : 15.43,
+      "ms_max" : 74.87
+    },
+    "flushes" : 0,
+    "merges" : 0,
+    "files_at_end" : 2,
+    "seconds" : 30.0
+  }, {
+    "searches_per_second" : 100,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 3000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 22.62,
+      "ms_p95" : 44.14,
+      "ms_p99" : 53.03,
+      "ms_max" : 65.84
+    },
+    "searches_reranked" : 1891,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 1.02,
+      "ms_p95" : 6.54,
+      "ms_p99" : 18.87,
+      "ms_max" : 45.46
+    },
+    "flushes" : 1,
+    "merges" : 0,
+    "files_at_end" : 3,
+    "seconds" : 30.0
+  }, {
+    "searches_per_second" : 200,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 6000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 12.59,
+      "ms_p95" : 43.24,
+      "ms_p99" : 55.04,
+      "ms_max" : 79.15
+    },
+    "searches_reranked" : 1963,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 2.21,
+      "ms_p95" : 8.68,
+      "ms_p99" : 27.12,
+      "ms_max" : 107.45
+    },
+    "flushes" : 0,
+    "merges" : 0,
+    "files_at_end" : 3,
+    "seconds" : 30.0
+  }, {
+    "searches_per_second" : 400,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 12000,
+      "failed" : 0,
+      "refused" : 5,
+      "refused_ms_p99" : 92.2,
+      "ms_p50" : 16.35,
+      "ms_p95" : 38.38,
+      "ms_p99" : 53.12,
+      "ms_max" : 104.89
+    },
+    "searches_reranked" : 919,
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 2.82,
+      "ms_p95" : 10.82,
+      "ms_p99" : 28.85,
+      "ms_max" : 60.95
+    },
+    "flushes" : 1,
+    "merges" : 0,
+    "files_at_end" : 4,
+    "seconds" : 30.0
+  }, {
+    "searches_per_second" : 200,
+    "updates_per_second" : 2000,
+    "search" : {
+      "requests" : 6000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 3.63,
+      "ms_p95" : 13.98,
+      "ms_p99" : 18.1,
+      "ms_max" : 47.55
+    },
+    "update" : {
+      "requests" : 60000,
+      "failed" : 0,
+      "refused" : 0,
+      "ms_p50" : 0.81,
+      "ms_p95" : 5.04,
+      "ms_p99" : 16.68,
+      "ms_max" : 49.63
+    },
+    "flushes" : 1,
+    "merges" : 1,
+    "files_at_end" : 2,
+    "seconds" : 30.0
+  } ],
+  "cores" : 4,
+  "commit" : "e2ed88d",
+  "java" : "Ubuntu 25.0.5.1+2-1-24.04.1-Ubuntu",
+  "os" : "Linux amd64"
+}

@@ -1,0 +1,66 @@
+{
+  "split" : "test",
+  "queries" : 8956,
+  "products" : 1215854,
+  "load_seconds" : 49.5,
+  "restart_seconds" : 1.6,
+  "after_restart" : {
+    "files" : 4,
+    "memorySegments" : 12,
+    "products" : 1215854,
+    "logBytes" : 7850524,
+    "flushes" : 0,
+    "merges" : 0
+  },
+  "freshindex" : {
+    "ndcg10" : 0.264,
+    "recall100_exact" : 0.4787,
+    "one_thread_ms_p50" : 2.188195,
+    "one_thread_ms_p99" : 11.854014
+  },
+  "freshindex_reranked" : {
+    "ndcg10" : 0.2811,
+    "recall100_exact" : 0.4787,
+    "one_thread_ms_p50" : 24.584712,
+    "one_thread_ms_p99" : 47.532574
+  },
+  "reranked_minus_freshindex" : {
+    "mean" : 0.0171,
+    "ci95" : [ 0.0145, 0.0199 ]
+  },
+  "lucene_same_words" : {
+    "ndcg10" : 0.2627,
+    "recall100_exact" : 0.4786,
+    "one_thread_ms_p50" : 0.325093,
+    "one_thread_ms_p99" : 1.717637
+  },
+  "lucene_standard" : {
+    "ndcg10" : 0.2402,
+    "recall100_exact" : 0.4414,
+    "one_thread_ms_p50" : 0.300803,
+    "one_thread_ms_p99" : 1.548917
+  },
+  "lucene_english" : {
+    "ndcg10" : 0.2617,
+    "recall100_exact" : 0.4795,
+    "one_thread_ms_p50" : 0.303102,
+    "one_thread_ms_p99" : 1.685317
+  },
+  "freshindex_ndcg10_difference" : {
+    "minus_lucene_same_words" : {
+      "mean" : 0.0014,
+      "ci95" : [ 9.0E-4, 0.0018 ]
+    },
+    "minus_lucene_standard" : {
+      "mean" : 0.0238,
+      "ci95" : [ 0.0215, 0.0262 ]
+    },
+    "minus_lucene_english" : {
+      "mean" : 0.0023,
+      "ci95" : [ 8.0E-4, 0.0039 ]
+    }
+  },
+  "commit" : "e2ed88d",
+  "java" : "Ubuntu 25.0.5.1+2-1-24.04.1-Ubuntu",
+  "lucene" : "10.6.1"
+}

@@ -3,7 +3,7 @@
 Reads the top 100 that QualityExperiment wrote for the "heldout" queries, which the model
 did not see in training. Reports nDCG@10 and one-thread latency for several depths.
 
-    pip install numpy onnxruntime==1.29.0 tokenizers==0.22.2
+    pip install numpy onnxruntime tokenizers==0.22.2
     python scripts/rerank_depth.py data/esci data/model results/quality/heldout-depth.json
 """
 

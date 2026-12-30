@@ -4,7 +4,8 @@ A product search service in Java that aims to stay correct while prices and stoc
 keep changing, and to keep every confirmed update through a crash.
 
 **Status: in progress.** Stage 2 is done: durable, versioned updates and BM25 search over
-1.2 million products in files, measured under load. A ranking model and live update streams come next.
+1.2 million products in files, measured under load. A small ranking model can reorder the best results.
+Live update streams come next.
 
 ## Search quality
 
@@ -36,6 +37,48 @@ queries of its reduced version.
 Raw files are in [`results/quality`](results/quality). The table is from a Windows laptop. On a 4-core
 Linux cloud machine every quality number was the same; p50 and p99 were 3.4 and 13.1 ms, against 0.32 and 2.0 ms
 for EnglishAnalyzer.
+
+## Reranking with a model
+
+With `rerank=true`, a small model puts the best 20 BM25 products in a new order. It is the 2-layer student from
+[product-search-ranking](https://github.com/Stwu23/product-search-ranking), with 8-bit weights, reading titles only.
+
+| Test queries, Linux | nDCG@10 | One-thread p50 | p99 |
+|---|---|---|---|
+| BM25 | 0.2640 | 2.2 ms | 12 ms |
+| BM25, then the model | **0.2811** | 25 ms | 48 ms |
+
+The gain is 0.0171 (95% CI 0.0145 to 0.0199). The conditions are those of the table above.
+
+**Why 20.** Measured on 2,000 queries that were kept out of the model's training
+([`heldout-depth.json`](results/quality/heldout-depth.json)):
+
+| Products reranked | 10 | 20 | 30 | 40 | 50 | 100 |
+|---|---|---|---|---|---|---|
+| Gain in nDCG@10 | 0.0076 | **0.0159** | 0.0149 | 0.0156 | 0.0139 | 0.0083 |
+| One-thread p50 | 15 ms | 25 ms | 35 ms | 44 ms | 51 ms | – |
+
+More products cost more time and gained nothing measurable. Unjudged products count as irrelevant and become more
+common further down, so part of the drop at 100 may come from the metric.
+
+**Under load.** The same setup as in [Load](#load), with 2,000 updates a second and every search asking for the model:
+
+| Searches/s | Reranked | Search p50 | Search p99 | Refused | Failed |
+|---|---|---|---|---|---|
+| 20 | 100% | 28 ms | 51 ms | 0 | 0 |
+| 50 | 98% | 27 ms | 52 ms | 0 | 0 |
+| 100 | 63% | 23 ms | 53 ms | 0 | 0 |
+| 200 | 33% | 13 ms | 55 ms | 0 | 0 |
+| 400 | 8% | 16 ms | 53 ms | 0.04% | 0 |
+| 800 | 0.03% | 54 ms | 72 ms | 24% | 0 |
+
+- **A busy server reranks less instead of answering later.** It skips the model when another search is waiting, or
+  when all but one of the search places are already reranking. The reply says `"reranked": false` and has the BM25 order.
+- **So the quality gain needs spare processors.** This 4-core machine, which also runs the client, manages about 65 reranked
+  searches a second.
+- **The tokenizer** is written in Java. On all 1,215,854 titles it gave the same tokens as Hugging Face's `tokenizers`.
+  They can differ on rare characters that newer Unicode versions classify differently, and on text like `[SEP]`, which is
+  plain text here. This was a one-off check; the tests cover the rules and the scores published with the model.
 
 ## Searches during updates
 
@@ -144,7 +187,7 @@ PUT / DELETE -> queue -> one writer thread -> log: append, sync -> new snapshot 
                                                  |
                             log reaches 16 MB -> background: write segment file -> manifest -> delete log
                                                  background: merge segment files -> manifest -> delete inputs
-GET / search -> take the current snapshot -> read its segments
+GET / search -> take the current snapshot -> read its segments -> optional: model reorders the best 20
 ```
 
 - **Segments.** A segment is an immutable set of products with an inverted index. Recent changes live
@@ -178,6 +221,7 @@ GET / search -> take the current snapshot -> read its segments
 | `DELETE /docs/{id}?version=N` | Delete |
 | `GET /docs/{id}` | Read the latest version |
 | `GET /search?q=TEXT` with optional `limit`, `maxPriceCents`, `inStock=true` | Products by BM25 |
+| the same with `rerank=true` | The best 20 reordered by the model, if there is room. Needs `--model` |
 | `GET /health` | Index sizes. 200, or 503 after a disk failure |
 
 Writes return `{"applied": true|false, "version": current}`. A 503 means the outcome is
@@ -192,18 +236,25 @@ mvn package
 java -jar target/freshindex.jar --data data --port 8080
 java -cp target/freshindex.jar freshindex.KillTest sync 100 4 results/crash/sync.json
 
+# With the ranking model (68 MB)
+curl -LO https://github.com/Stwu23/product-search-ranking/releases/download/v0.1/student-l2-distilled.zip
+unzip student-l2-distilled.zip -d data && mv data/student-l2-distilled data/model
+java -jar target/freshindex.jar --data data --port 8080 --model data/model
+
 mvn exec:java -Dexec.mainClass=freshindex.ConsistencyExperiment \
   -Dexec.args="snapshot 1000000 6 results/consistency/snapshot.json"
 
 # Load: needs the exported ESCI files, see below
 MAVEN_OPTS=-Xmx4g mvn exec:java -Dexec.mainClass=freshindex.LoadTest \
-  -Dexec.args="data/esci 30 results/load/linux-limits.json 200:2000 800:2000"
+  -Dexec.args="data/esci 30 results/load/linux-rerank.json data/model 200:2000 100:2000:rerank"
 
 # Search quality: about 80 seconds and 6 GB of memory. Needs the two ESCI parquet files.
 python scripts/export_esci.py path/to/parquet/files
 MAVEN_OPTS=-Xmx6g mvn exec:java -Dexec.mainClass=freshindex.QualityExperiment \
-  -Dexec.args="data/esci test results/quality/test.json"
+  -Dexec.args="data/esci test results/quality/linux-rerank.json data/model"
 ```
+
+Without the model, leave out the last argument, or give `-` as the model folder for the load test.
 
 ESCI is [published by Amazon](https://github.com/amazon-science/esci-data) under Apache-2.0 and is not
 included here. It has no prices or stock, so those are made up.
